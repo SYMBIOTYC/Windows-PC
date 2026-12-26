@@ -117,19 +117,24 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
           wimlib-imagex unmount "$MOUNT" --commit
-          echo "Replaying the original El Torito boot catalog and replacing only $BOOT_REL"
-          xorriso -indev "$ISO" \
-            -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" \
-            -boot_image any replay \
-            -map "$BOOT_WIM" "$BOOT_REL" \
-            -commit
+          BIOS_BOOT="$(find "$TREE" -type f -iname etfsboot.com -print -quit)"
+          UEFI_BOOT="$(find "$TREE" -type f -iname efisys.bin -print -quit)"
+          test -s "$BIOS_BOOT" || { echo "etfsboot.com missing"; exit 1; }
+          test -s "$UEFI_BOOT" || { echo "efisys.bin missing"; exit 1; }
+          BIOS_REL="${BIOS_BOOT#"$TREE"/}"
+          UEFI_REL="${UEFI_BOOT#"$TREE"/}"
+          echo "Rebuilding hybrid ISO with genisoimage UDF support; BIOS=$BIOS_REL UEFI=$UEFI_REL"
+          genisoimage -udf -J -joliet-long -R -V Win7PE \
+            -b "$BIOS_REL" -c boot.cat -no-emul-boot -boot-load-size 8 -boot-info-table \
+            -eltorito-alt-boot -e "$UEFI_REL" -no-emul-boot \
+            -o "$RUNNER_TEMP/win7pe-photoshop.iso" "$TREE"
           echo "=== Verify required Windows boot files in rebuilt ISO ==="
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -ls / 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
           grep -Eqi 'BOOTMGR' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from rebuilt ISO root"; exit 1; }
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
           grep -Eqi 'BIOS' "$RUNNER_TEMP/patched-eltorito-report.txt" || { echo "BIOS El Torito entry missing"; exit 1; }
           grep -Eqi 'UEFI' "$RUNNER_TEMP/patched-eltorito-report.txt" || { echo "UEFI El Torito entry missing"; exit 1; }
-          echo "Original ISO boot catalog replayed; patched boot WIM inserted."
+          echo "Hybrid UDF ISO rebuilt with original BIOS/UEFI boot images and patched boot WIM."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
