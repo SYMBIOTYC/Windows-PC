@@ -110,8 +110,8 @@ jobs:
             -map "$BOOT_WIM" "$BOOT_REL" \
             -commit
           echo "=== Verify required Windows boot files in rebuilt ISO ==="
-          xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -find / -iname BOOTMGR -exec lsdl 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
-          grep -Eqi 'bootmgr' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from rebuilt ISO tree"; exit 1; }
+          xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -ls / 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
+          grep -Eqi 'BOOTMGR' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from rebuilt ISO root"; exit 1; }
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
           echo "Patched boot WIM and explicitly restored the root BOOTMGR entry."
       - name: Prepare Photoshop CS6 launch media and process verifier
