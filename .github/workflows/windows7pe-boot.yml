@@ -73,11 +73,11 @@ jobs:
             -vga std -display none -monitor "unix:$MONITOR,server,nowait" \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
-            if [[ -S "$MONITOR" ]]; then printf 'quit\\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
+            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
           }
           trap cleanup EXIT
           sleep 35
-          printf 'screendump %s\\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
           test -s "$SCREEN"
           tesseract "$SCREEN" stdout 2>/dev/null | tee "$OCR" || true
           echo "Original ISO boot probe captured; OCR is diagnostic and does not mark Windows boot successful."
