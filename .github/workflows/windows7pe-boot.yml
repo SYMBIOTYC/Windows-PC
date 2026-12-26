@@ -34,17 +34,27 @@ jobs:
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or invalid"; exit 1;; esac
           mkdir -p "$RUNNER_TEMP/pe-work/iso" "$RUNNER_TEMP/software/PhotoshopCS6Portable" "$RUNNER_TEMP/wim-mount"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/photoshop.zip" "$PHOTOSHOP_URL"
+          echo "STAGE: validate Photoshop archive"
+          unzip -t "$RUNNER_TEMP/photoshop.zip" | tail -n 2
+          echo "STAGE: extract Photoshop archive"
           unzip -q "$RUNNER_TEMP/photoshop.zip" -d "$RUNNER_TEMP/software/PhotoshopCS6Portable"
+          echo "STAGE: verify Photoshop executable"
           EXE="$RUNNER_TEMP/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
           test -s "$EXE" || { echo "Photoshop CS6 x64 executable not found in archive"; find "$RUNNER_TEMP/software" -iname Photoshop.exe -print; exit 1; }
-          genisoimage -quiet -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
+          echo "STAGE: build SOFTWARE ISO"
+          du -sh "$RUNNER_TEMP/software"
+          genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
+          ls -lh "$RUNNER_TEMP/software.iso"
+          echo "STAGE: extract WinPE ISO"
           xorriso -osirrox on -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -extract / "$RUNNER_TEMP/pe-work/iso" >/dev/null 2>&1
           BOOT_WIM="$RUNNER_TEMP/pe-work/iso/sources/boot.wim"
           test -s "$BOOT_WIM"
+          echo "STAGE: mount WinPE boot.wim"
+          wimlib-imagex info "$BOOT_WIM"
           wimlib-imagex mount "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
           cat >> "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
           echo WIN7PE_STARTNET_REACHED
