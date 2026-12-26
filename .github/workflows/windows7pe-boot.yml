@@ -123,6 +123,7 @@ jobs:
           test -s "$UEFI_BOOT" || { echo "efisys.bin missing"; exit 1; }
           BIOS_REL="${BIOS_BOOT#"$TREE"/}"
           UEFI_REL="${UEFI_BOOT#"$TREE"/}"
+          chmod u+rw "$BIOS_BOOT" "$UEFI_BOOT"
           echo "Rebuilding hybrid ISO with genisoimage UDF support; BIOS=$BIOS_REL UEFI=$UEFI_REL"
           genisoimage -udf -J -joliet-long -R -V Win7PE \
             -b "$BIOS_REL" -c boot.cat -no-emul-boot -boot-load-size 8 -boot-info-table \
