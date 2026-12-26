@@ -1,9 +1,9 @@
-name: Windows 7 + Photoshop CS6 VM
+name: Tiny10 (Windows 10) + Photoshop CS6 VM
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Build a reusable VM image or restore the latest image
+        description: Build a reusable Tiny10 VM image or restore the latest image
         required: true
         type: choice
         options:
@@ -16,13 +16,13 @@ on:
         default: "300"
         type: string
       windows_iso_sha256:
-        description: Optional Windows ISO SHA-256
+        description: Optional Tiny10 ISO SHA-256
         required: false
         type: string
 permissions:
   contents: write
 jobs:
-  windows7-vm:
+  tiny10-vm:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -39,18 +39,20 @@ jobs:
       - name: Download Windows and prepare Photoshop media
         if: inputs.mode == 'build'
         env:
-          ISO_URL: ${{ secrets.WINDOWS7_ISO_URL }}
+          ISO_URL: https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
           EXPECTED_SHA256: ${{ inputs.windows_iso_sha256 }}
         run: |
           set -euo pipefail
-          case "$ISO_URL" in https://*) ;; *) echo "WINDOWS7_ISO_URL is missing or not HTTPS"; exit 1;; esac
+          case "$ISO_URL" in https://*) ;; *) echo "Tiny10 ISO URL is invalid"; exit 1;; esac
           case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or not HTTPS"; exit 1;; esac
           mkdir -p "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/windows7.iso" "$ISO_URL"
+          curl --fail --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/tiny10.iso" "$ISO_URL"
+          isoinfo -d -i "$RUNNER_TEMP/tiny10.iso" > "$RUNNER_TEMP/tiny10-iso-info.txt"
+          grep -qi "CD-ROM" "$RUNNER_TEMP/tiny10-iso-info.txt"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/photoshop-cs6-portable.zip" "$PHOTOSHOP_URL"
           if [[ -n "$EXPECTED_SHA256" ]]; then
-            echo "$EXPECTED_SHA256  $RUNNER_TEMP/windows7.iso" | sha256sum --check -
+            echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
           fi
           unzip -q "$RUNNER_TEMP/photoshop-cs6-portable.zip" -d "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
           PHOTOSHOP_EXE="$RUNNER_TEMP/media/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
@@ -78,7 +80,7 @@ jobs:
           if (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_RUNNING' } else { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_NOT_RUNNING' }
           PS
           genisoimage -quiet -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/media/software"
-          echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/windows7.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/tiny10.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           echo "PHOTOSHOP_ZIP_SHA256=$(sha256sum "$RUNNER_TEMP/photoshop-cs6-portable.zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Create unattended Windows setup media
         if: inputs.mode == 'build'
@@ -99,7 +101,7 @@ jobs:
                 <UserData><AcceptEula>true</AcceptEula><FullName>Runner</FullName><Organization>Temporary CI</Organization></UserData>
               </component>
             </settings>
-            <settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>WIN7-CI</ComputerName><TimeZone>UTC</TimeZone></component></settings>
+            <settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>TINY10-CI</ComputerName><TimeZone>UTC</TimeZone></component></settings>
             <settings pass="oobeSystem">
               <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
               <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -114,21 +116,21 @@ jobs:
           sed -i "s/__WIN_PASS__/$WIN_PASS/g" "$RUNNER_TEMP/answer/autounattend.xml"
           xmllint --noout "$RUNNER_TEMP/answer/autounattend.xml"
           genisoimage -quiet -o "$RUNNER_TEMP/answer.iso" -V ANSWER "$RUNNER_TEMP/answer"
-          qemu-img create -f qcow2 "$RUNNER_TEMP/windows7.qcow2" 40G
+          qemu-img create -f qcow2 "$RUNNER_TEMP/tiny10.qcow2" 40G
       - name: Restore encrypted VM image
         if: inputs.mode == 'restore'
         run: |
           set -euo pipefail
           test -n "$VM_ENCRYPTION_KEY" || { echo "WINDOWS_VM_ENCRYPTION_KEY secret is missing"; exit 1; }
           mkdir -p "$RUNNER_TEMP/restore"
-          gh release download windows7-photoshop-base --repo "$GH_REPO" --pattern 'windows7-photoshop-*.gpg.part*' --dir "$RUNNER_TEMP/restore"
-          mapfile -t chunks < <(find "$RUNNER_TEMP/restore" -type f -name 'windows7-photoshop-*.gpg.part' | sort)
+          gh release download tiny10-photoshop-base --repo "$GH_REPO" --pattern 'tiny10-photoshop-*.gpg.part*' --dir "$RUNNER_TEMP/restore"
+          mapfile -t chunks < <(find "$RUNNER_TEMP/restore" -type f -name 'tiny10-photoshop-*.gpg.part' | sort)
           (( ${#chunks[@]} > 0 ))
-          cat "${chunks[@]}" > "$RUNNER_TEMP/windows7-photoshop.qcow2.gpg"
-          test -s "$RUNNER_TEMP/windows7-photoshop.qcow2.gpg"
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/windows7.qcow2" --decrypt "$RUNNER_TEMP/windows7-photoshop.qcow2.gpg"
-          qemu-img check "$RUNNER_TEMP/windows7.qcow2"
-      - name: Run Windows 7 VM
+          cat "${chunks[@]}" > "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
+          test -s "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/tiny10.qcow2" --decrypt "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
+          qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
+      - name: Run Tiny10 (Windows 10) VM
         shell: bash
         run: |
           set -euo pipefail
@@ -136,7 +138,7 @@ jobs:
           ACCEL=tcg
           if [[ -r /dev/kvm && -w /dev/kvm ]] && grep -qm1 -E 'vmx|svm' /proc/cpuinfo; then ACCEL=kvm; fi
           echo "QEMU accelerator: $ACCEL" | tee -a "$GITHUB_STEP_SUMMARY"
-          SERIAL_LOG="$RUNNER_TEMP/windows7-serial.log"
+          SERIAL_LOG="$RUNNER_TEMP/tiny10-serial.log"
           QEMU_DEBUG_LOG="$RUNNER_TEMP/qemu-debug.log"
           MONITOR="$RUNNER_TEMP/qemu-monitor.sock"
           PIDFILE="$RUNNER_TEMP/qemu.pid"
@@ -155,15 +157,15 @@ jobs:
             diagnostic_dump
           }
           trap cleanup_vm EXIT
-          QEMU_ARGS=(-name windows7-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
-            -drive "file=$RUNNER_TEMP/windows7.qcow2,format=qcow2,if=ide"
+          QEMU_ARGS=(-name tiny10-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
+            -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -serial "file:$SERIAL_LOG"
             -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
             -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$PIDFILE")
           if [[ "$VM_MODE" == "build" ]]; then
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
             echo "Photoshop archive SHA-256: $PHOTOSHOP_ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
-            QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/windows7.iso,media=cdrom,readonly=on"
+            QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
               -drive "file=$RUNNER_TEMP/answer.iso,media=cdrom,readonly=on"
               -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=c,once=d)
           else QEMU_ARGS+=(-boot order=c); fi
@@ -181,13 +183,13 @@ jobs:
           diagnostic_dump
           trap - EXIT
           cleanup_vm
-          qemu-img check "$RUNNER_TEMP/windows7.qcow2"
+          qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Verify Windows and Photoshop files inside VM
         if: inputs.mode == 'build'
         run: |
           set -euo pipefail
           sudo modprobe nbd max_part=8
-          sudo qemu-nbd --connect=/dev/nbd0 "$RUNNER_TEMP/windows7.qcow2"
+          sudo qemu-nbd --connect=/dev/nbd0 "$RUNNER_TEMP/tiny10.qcow2"
           cleanup() { sudo umount /mnt/win7 2>/dev/null || true; sudo qemu-nbd --disconnect /dev/nbd0 2>/dev/null || true; }
           trap cleanup EXIT
           sudo partprobe /dev/nbd0
@@ -198,7 +200,7 @@ jobs:
           test -s '/mnt/win7/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe'
           grep -q 'PHOTOSHOP_CS6_FILES_INSTALLED' /mnt/win7/Photoshop-CS6-install-status.txt
           grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt
-          echo "Verified: Windows 7 boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified: Tiny10 (Windows 10) boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
       - name: Encrypt and publish reusable VM image
         if: inputs.mode == 'build'
         env:
@@ -207,22 +209,22 @@ jobs:
           set -euo pipefail
           test -n "$VM_ENCRYPTION_KEY" || { echo "WINDOWS_VM_ENCRYPTION_KEY secret is missing"; exit 1; }
           mkdir -p "$RUNNER_TEMP/release"
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --output "$RUNNER_TEMP/release/windows7-photoshop.qcow2.gpg" "$RUNNER_TEMP/windows7.qcow2"
-          split -b 1800m -d -a 3 --additional-suffix=.gpg.part "$RUNNER_TEMP/release/windows7-photoshop.qcow2.gpg" "$RUNNER_TEMP/release/windows7-photoshop-"
-          TAG=windows7-photoshop-base
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --output "$RUNNER_TEMP/release/tiny10-photoshop.qcow2.gpg" "$RUNNER_TEMP/tiny10.qcow2"
+          split -b 1800m -d -a 3 --additional-suffix=.gpg.part "$RUNNER_TEMP/release/tiny10-photoshop.qcow2.gpg" "$RUNNER_TEMP/release/tiny10-photoshop-"
+          TAG=tiny10-photoshop-base
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release delete "$TAG" --yes --cleanup-tag --repo "$GH_REPO"
           fi
-          gh release create "$TAG" --repo "$GH_REPO" --title "Windows 7 + Photoshop CS6 reusable VM (encrypted)" --notes "Encrypted qcow2 VM image. Restore only through the repository workflow with WINDOWS_VM_ENCRYPTION_KEY. The archive is not distributed in plaintext."
-          gh release upload "$TAG" "$RUNNER_TEMP"/release/windows7-photoshop-* --clobber --repo "$GH_REPO"
+          gh release create "$TAG" --repo "$GH_REPO" --title "Tiny10 (Windows 10) + Photoshop CS6 reusable VM (encrypted)" --notes "Encrypted Tiny10 qcow2 VM image. Restore only through the repository workflow with WINDOWS_VM_ENCRYPTION_KEY. The archive is not distributed in plaintext."
+          gh release upload "$TAG" "$RUNNER_TEMP"/release/tiny10-photoshop-* --clobber --repo "$GH_REPO"
           echo "Encrypted reusable VM image published as release asset(s): $TAG" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows7-photoshop-diagnostics-${{ github.run_id }}
+          name: tiny10-photoshop-diagnostics-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/windows7-serial.log
+            ${{ runner.temp }}/tiny10-serial.log
             ${{ runner.temp }}/qemu-debug.log
           if-no-files-found: warn
           retention-days: 2
