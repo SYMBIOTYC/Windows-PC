@@ -105,9 +105,15 @@ jobs:
           chmod u+rw "$BIOS_BOOT" "$UEFI_BOOT"
           echo "Rebuilding ISO with BIOS=$BIOS_REL and UEFI=$UEFI_REL"
           xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" \
-            -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
+            -boot_image any replay \
+            -map "$BOOTMGR" /bootmgr \
+            -map "$BOOT_WIM" "$BOOT_REL" \
+            -commit
+          echo "=== Verify required Windows boot files in rebuilt ISO ==="
+          xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -find / -iname BOOTMGR -exec lsdl 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
+          grep -Eqi 'bootmgr' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from rebuilt ISO tree"; exit 1; }
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
-          echo "Patched boot WIM while replaying the original BIOS/UEFI boot metadata."
+          echo "Patched boot WIM and explicitly restored the root BOOTMGR entry."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -219,6 +225,7 @@ jobs:
           path: |
             ${{ runner.temp }}/eltorito-report.txt
             ${{ runner.temp }}/patched-eltorito-report.txt
+            ${{ runner.temp }}/rebuilt-boot-files.txt
             ${{ runner.temp }}/boot-wim-info.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
