@@ -57,10 +57,10 @@ jobs:
           find "$RUNNER_TEMP/pe-work/iso" -type f -iname 'boot.wim' -printf '%p (%s bytes)\\n'
           BOOT_WIM="$(find "$RUNNER_TEMP/pe-work/iso" -type f -iname 'boot.wim' -print -quit)"
           test -n "$BOOT_WIM" && test -s "$BOOT_WIM" || { echo "No non-empty boot.wim found in supplied ISO"; exit 1; }
-          echo "STAGE: mount WinPE boot.wim"
+          echo "STAGE: mount WinPE boot.wim read-write"
           wimlib-imagex info "$BOOT_WIM"
-          wimlib-imagex mount "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
-          mkdir -p "$RUNNER_TEMP/wim-mount/Windows/System32"
+          wimlib-imagex mountrw "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
+          test -d "$RUNNER_TEMP/wim-mount/Windows/System32" || { echo "Mounted WIM has no Windows/System32 directory"; find "$RUNNER_TEMP/wim-mount" -maxdepth 3 -type d | head -n 80; exit 1; }
           cat > "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
           echo WIN7PE_STARTNET_REACHED
           wpeinit
@@ -75,6 +75,7 @@ jobs:
           echo PHOTOSHOP_CS6_NOT_FOUND
           :photoshop_done
           CMD
+          test -s "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd"
           wimlib-imagex unmount "$RUNNER_TEMP/wim-mount" --commit
           BOOT_REL="${BOOT_WIM#"$RUNNER_TEMP/pe-work/iso"}"
           test -n "$BOOT_REL" || { echo "Could not derive boot.wim ISO path"; exit 1; }
@@ -109,7 +110,7 @@ jobs:
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
             if [[ -S "$MONITOR" ]]; then
-              printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true
+              printf 'quit\\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true
             fi
           }
           trap cleanup EXIT
@@ -119,7 +120,7 @@ jobs:
             sleep 5
           done
           if [[ -S "$MONITOR" ]]; then
-            printf 'screendump %s\n' "$SCREEN" | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
+            printf 'screendump %s\\n' "$SCREEN" | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           fi
           test -s "$SCREEN" || { echo "VM remained running but screenshot capture failed"; exit 1; }
           tesseract "$SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-screen-ocr.txt" || true
