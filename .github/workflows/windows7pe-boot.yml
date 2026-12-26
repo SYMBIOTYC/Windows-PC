@@ -290,21 +290,21 @@ jobs:
           echo "QEMU process started: $(cat "$PIDFILE")"
           echo "Waiting for WinPE startnet and Photoshop process scan..."
           sleep 170
-          printf 'screendump %s\\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
           test -s "$PROCESS_SCREEN" || { echo "Photoshop screen capture missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          printf 'sendkey alt-tab\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
           sleep 3
-          printf 'screendump %s\\n' "$RUNNER_TEMP/win7pe-console-screen.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          printf 'screendump %s\n' "$RUNNER_TEMP/win7pe-console-screen.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
           test -s "$RUNNER_TEMP/win7pe-console-screen.ppm" || { echo "WinPE console capture missing"; exit 1; }
           tesseract "$RUNNER_TEMP/win7pe-console-screen.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || true
           grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Photoshop.exe was not found by the guest process scanner."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
           grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Guest process scanner did not return success."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
           grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Photoshop launch was not confirmed in the guest console."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
-          printf 'sendkey alt-tab\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
-          printf 'sendkey ret\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
+          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          printf 'sendkey ret\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
-          printf 'screendump %s\\n' "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          printf 'screendump %s\n' "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
           test -s "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" || { echo "Photoshop UI screenshot missing"; exit 1; }
           tesseract "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-ui-ocr.txt" || true
           echo "Verified Photoshop.exe in WinPE and captured its UI."
