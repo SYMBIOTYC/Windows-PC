@@ -110,6 +110,11 @@ jobs:
           find "$MOUNT" -type f -iname start.cmd -print -exec cat {} \; | tee "$RUNNER_TEMP/startcmd-original.txt" || true
           SYSTEM32_DIR="$(find "$MOUNT/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
           test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "WinPE System32 directory not found"; find "$MOUNT/Windows" -maxdepth 2 -type d | head -80; exit 1; }
+          cat > "$SYSTEM32_DIR/winpeshl.ini" <<'INI'
+          [LaunchApps]
+          MountPEmedia.exe
+          "cmd.exe /k X:\Windows\System32\start.cmd"
+          INI
           echo "=== Existing WinPE startup configuration ==="
           { find "$MOUNT/Windows" -type f -iname 'winpeshl.ini' -print; find "$MOUNT/Windows" -type f -iname 'startnet.cmd' -print; find "$MOUNT/Windows" -type f -iname 'pecmd.ini' -print; find "$MOUNT/Windows" -type f -iname 'win7pe.ini' -print; } | sort -u | tee "$RUNNER_TEMP/winpe-startup-files.txt"
           while IFS= read -r cfg; do
@@ -133,16 +138,18 @@ jobs:
           test -s "$SYSTEM32_DIR/startnet.cmd"
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
-          set "PROOF_DRIVE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
-          if defined PROOF_DRIVE echo WINPE_START_CMD_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
-            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\startnet-proof.txt"
-            call %%D:\launch.cmd
-            goto :eof
+          echo WINPE_START_CMD_RUNNING
+          set "LAUNCH_DRIVE="
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
+          if defined LAUNCH_DRIVE (
+            echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
+            call "%LAUNCH_DRIVE%\launch.cmd"
+            echo PROCESS_SCAN_RESULT:
+            type X:\procscan-output.txt
+          ) else (
+            echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
           )
-          if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
-          exit /b 0
+          pause
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           WINPESHL="$SYSTEM32_DIR/winpeshl.ini"
@@ -216,21 +223,17 @@ jobs:
           cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
           @echo off
           set "PS_EXE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
           if not defined PS_EXE (
             echo PHOTOSHOP_CS6_NOT_FOUND
-            pause
             exit /b 2
           )
-          set "PROOF_DRIVE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           echo PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE%
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
-          if exist "%~dp0procscan.exe" (echo PROCESS_SCANNER_FILE_FOUND) else (echo PROCESS_SCANNER_FILE_MISSING)
           start "" "%PS_EXE%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
           echo PROCESS_SCAN_STARTED
-          if defined PROOF_DRIVE "%~dp0procscan.exe" > "%PROOF_DRIVE%\procscan-output.txt" 2>&1
+          "%~dp0procscan.exe" > X:\procscan-output.txt 2>&1
           echo PROCESS_SCAN_EXIT=%ERRORLEVEL%
           exit /b %ERRORLEVEL%
           CMD
@@ -269,11 +272,8 @@ jobs:
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt" || true
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt" || true
-          test -s "$RUNNER_TEMP/startnet-proof.txt" || { echo "Guest did not write startnet proof to the shared FAT disk."; exit 1; }
-          grep -q 'WINPE_START_CMD_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "startnet marker missing."; cat "$RUNNER_TEMP/startnet-proof.txt"; exit 1; }
-          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not verified inside the guest."; cat "$RUNNER_TEMP/procscan-output.txt" 2>/dev/null || true; exit 1; }
+          grep -Eqi 'WINPE_START_CMD_RUNNING' "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || { echo "WinPE start.cmd marker missing."; exit 1; }
+          grep -Eqi 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || { echo "Photoshop process was not verified in the guest screen."; exit 1; }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
