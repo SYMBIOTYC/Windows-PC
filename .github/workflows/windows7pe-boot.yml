@@ -17,7 +17,7 @@ jobs:
       - name: Install QEMU and diagnostics
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 isolinux syslinux-common
+          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3
       - name: Cache Windows 7 PE x64 ISO
         uses: actions/cache@v4
         with:
@@ -50,33 +50,41 @@ jobs:
           echo "$EXPECTED  $ISO" | sha1sum --check -
           file "$ISO"
           echo "Verified x64 Win7PE ISO (577,822,720 bytes)."
-      - name: Build MEMDISK boot wrapper for Win7PE x64
+      - name: Inject Photoshop auto-launch into Win7PE x64
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/memdisk-boot/isolinux"
-          ISOLINUX_BIN="$(find /usr/lib -iname isolinux.bin -print -quit)"
-          MEMDISK_BIN="$(find /usr/lib -iname memdisk -print -quit)"
-          LDLINUX_C32="$(find /usr/lib -iname ldlinux.c32 -print -quit)"
-          test -s "$ISOLINUX_BIN" || { echo "isolinux.bin not found"; exit 1; }
-          test -s "$MEMDISK_BIN" || { echo "Syslinux memdisk not found"; exit 1; }
-          test -s "$LDLINUX_C32" || { echo "ldlinux.c32 module not found"; exit 1; }
-          cp "$ISOLINUX_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.bin"
-          cp "$MEMDISK_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/memdisk"
-          cp "$LDLINUX_C32" "$RUNNER_TEMP/memdisk-boot/isolinux/ldlinux.c32"
-          cp "$LDLINUX_C32" "$RUNNER_TEMP/memdisk-boot/ldlinux.c32"
-          cp "$RUNNER_TEMP/Win7PE_x64.iso" "$RUNNER_TEMP/memdisk-boot/WIN7PE.ISO"
-          cat > "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.cfg" <<'CFG'
-          DEFAULT win7pe
-          PROMPT 0
-          TIMEOUT 10
-          LABEL win7pe
-            KERNEL /isolinux/memdisk
-            INITRD /WIN7PE.ISO
-            APPEND iso raw
-          CFG
-          genisoimage -quiet -o "$RUNNER_TEMP/win7pe-memdisk.iso" -b isolinux/isolinux.bin -c isolinux/boot.cat -no-emul-boot -boot-load-size 4 -boot-info-table -V WIN7PEBOOT "$RUNNER_TEMP/memdisk-boot"
-          ls -lh "$RUNNER_TEMP/win7pe-memdisk.iso"
-          echo "MEMDISK wrapper built; inner Win7PE x64 ISO is loaded as a virtual CD."
+          ISO="$RUNNER_TEMP/Win7PE_x64.iso"
+          TREE="$RUNNER_TEMP/win7pe-tree"
+          MOUNT="$RUNNER_TEMP/wim-mount"
+          mkdir -p "$TREE" "$MOUNT"
+          echo "=== Original El Torito layout ==="
+          xorriso -indev "$ISO" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/eltorito-report.txt"
+          xorriso -osirrox on -indev "$ISO" -extract / "$TREE"
+          BOOT_WIM="$(find "$TREE" -type f -iname boot.wim -print -quit)"
+          test -s "$BOOT_WIM" || { echo "boot.wim not found in x64 PE ISO"; find "$TREE" -maxdepth 4 -type f | head -100; exit 1; }
+          BOOT_REL="/${BOOT_WIM#"$TREE"/}"
+          echo "Selected WIM: $BOOT_REL ($(stat -c %s "$BOOT_WIM") bytes)"
+          wimlib-imagex info "$BOOT_WIM" | tee "$RUNNER_TEMP/boot-wim-info.txt"
+          wimlib-imagex mountrw "$BOOT_WIM" 1 "$MOUNT"
+          SYSTEM32_DIR="$(find "$MOUNT/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
+          test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "WinPE System32 directory not found"; find "$MOUNT/Windows" -maxdepth 2 -type d | head -80; exit 1; }
+          cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
+          @echo off
+          wpeinit
+          echo WINPE_STARTNET_RUNNING
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
+            echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:
+            start "" cmd.exe /k "call %%D:\launch.cmd"
+            goto :eof
+          )
+          echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
+          pause
+          CMD
+          test -s "$SYSTEM32_DIR/startnet.cmd"
+          wimlib-imagex unmount "$MOUNT" --commit
+          xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
+          echo "Patched boot WIM and rebuilt bootable Win7PE ISO."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -143,19 +151,18 @@ jobs:
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           ls -lh "$RUNNER_TEMP/software.iso"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
-      - name: Boot original Windows PE and launch Photoshop CS6
+      - name: Boot patched Win7PE and verify Photoshop process
         shell: bash
         run: |
           set -euo pipefail
-          ISO="$RUNNER_TEMP/Win7PE_x64.iso"
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
           PROCESS_SCREEN="$RUNNER_TEMP/win7pe-process-screen.ppm"
           APP_SCREEN="$RUNNER_TEMP/win7pe-photoshop-screen.ppm"
           qemu-system-x86_64 \
-            -name win7pe-original-photoshop \
+            -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
-            -drive "file=$RUNNER_TEMP/win7pe-memdisk.iso,media=cdrom,readonly=on" \
+            -drive "file=$RUNNER_TEMP/win7pe-photoshop.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
@@ -166,58 +173,25 @@ jobs:
           }
           trap cleanup EXIT
           echo "QEMU process started: $(cat "$PIDFILE")"
-          echo "Waiting for original WinPE desktop..."
-          sleep 60
-          BASELINE_SCREEN="$RUNNER_TEMP/win7pe-baseline-screen.ppm"
-          printf 'screendump %s\n' "$BASELINE_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
-          test -s "$BASELINE_SCREEN" || { echo "Win7PE x64 baseline screenshot missing"; exit 1; }
-          tesseract "$BASELINE_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-baseline-screen-ocr.txt" || true
-          type_text() {
-            local text="$1" ch key
-            for ((i=0; i<${#text}; i++)); do
-              ch="${text:i:1}"
-              case "$ch" in
-                [a-z0-9]) key="$ch" ;;
-                ' ') key=spc ;;
-                '/') key=slash ;;
-                ':') key=shift-semicolon ;;
-                \\) key=backslash ;;
-                '.') key=dot ;;
-                *) echo "Unsupported key character: $ch"; return 2 ;;
-              esac
-              printf 'sendkey %s\n' "$key"
-              sleep 0.08
-            done
-          }
-          {
-            printf 'sendkey ctrl-shift-esc\n'
-            sleep 4
-            printf 'sendkey alt-f\n'
-            sleep 1
-            printf 'sendkey n\n'
-            sleep 2
-            type_text "e:\\launch.cmd"
-            printf 'sendkey ret\n'
-          } | socat -T 30 - UNIX-CONNECT:"$MONITOR"
-          echo "Launch command sent to WinPE."
-          sleep 70
+          echo "Waiting for WinPE startnet and Photoshop process scan..."
+          sleep 140
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
           tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
-          echo "Captured guest process enumeration and foreground application screen."
+          echo "Captured WinPE startup console and application screen."
       - name: Upload boot proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/win7pe-baseline-screen.ppm
-            ${{ runner.temp }}/win7pe-baseline-screen-ocr.txt
+            ${{ runner.temp }}/eltorito-report.txt
+            ${{ runner.temp }}/boot-wim-info.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
             ${{ runner.temp }}/win7pe-photoshop-screen.ppm
