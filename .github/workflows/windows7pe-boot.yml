@@ -119,15 +119,14 @@ jobs:
           test -s "$SYSTEM32_DIR/startnet.cmd"
           wimlib-imagex unmount "$MOUNT" --commit
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
-          read -r _ ISO_LBA UDF_LBA ISO_WIM_BYTES < <(sed -nE 's/.*File data lba:[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*([0-9]+).*/\1 \2 \3 \4/p' "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
-          test -n "$ISO_LBA" && test -n "$UDF_LBA" && test -n "$ISO_WIM_BYTES" || { echo "Could not resolve ISO9660/UDF boot.wim extents"; cat "$RUNNER_TEMP/boot-wim-lba.txt"; exit 1; }
-          echo "Original boot.wim extents: ISO9660_LBA=$ISO_LBA UDF_LBA=$UDF_LBA bytes=$ISO_WIM_BYTES; modified WIM bytes=$NEW_WIM_BYTES"
+          read -r BOOT_LBA ISO_WIM_BYTES < <(sed -nE 's/.*File data lba:[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+).*/\1 \2/p' "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
+          test -n "$BOOT_LBA" && test -n "$ISO_WIM_BYTES" || { echo "Could not resolve boot.wim ISO extent"; cat "$RUNNER_TEMP/boot-wim-lba.txt"; exit 1; }
+          echo "Original boot.wim extent: LBA=$BOOT_LBA bytes=$ISO_WIM_BYTES; modified WIM bytes=$NEW_WIM_BYTES"
           if (( NEW_WIM_BYTES > ISO_WIM_BYTES )); then
             echo "Modified WIM exceeds original ISO extent; refusing to overwrite adjacent ISO data."
             exit 1
           fi
-          dd if="$BOOT_WIM" of="$ISO" bs=2048 seek="$ISO_LBA" conv=notrunc status=none
-          dd if="$BOOT_WIM" of="$ISO" bs=2048 seek="$UDF_LBA" conv=notrunc status=none
+          dd if="$BOOT_WIM" of="$ISO" bs=2048 seek="$BOOT_LBA" conv=notrunc status=none
           cp "$ISO" "$RUNNER_TEMP/win7pe-photoshop.iso"
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -ls / 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
           grep -Eqi 'BOOTMGR' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from preserved original ISO"; exit 1; }
