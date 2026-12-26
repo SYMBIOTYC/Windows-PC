@@ -128,6 +128,20 @@ jobs:
           pause
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
+          cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
+          @echo off
+          set "PROOF_DRIVE="
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          if defined PROOF_DRIVE echo WINPE_START_CMD_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
+            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\startnet-proof.txt"
+            call %%D:\launch.cmd
+            goto :eof
+          )
+          if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
+          exit /b 0
+          CMD
+          test -s "$SYSTEM32_DIR/start.cmd"
           WINPESHL="$SYSTEM32_DIR/winpeshl.ini"
           test -s "$WINPESHL" || { echo "winpeshl.ini missing; cannot preserve this Win7PE shell startup chain"; exit 1; }
           if ! grep -qi 'startnet\.cmd' "$WINPESHL"; then
@@ -215,7 +229,7 @@ jobs:
           echo PROCESS_SCAN_STARTED
           if defined PROOF_DRIVE "%~dp0procscan.exe" > "%PROOF_DRIVE%\procscan-output.txt" 2>&1
           echo PROCESS_SCAN_EXIT=%ERRORLEVEL%
-          pause
+          exit /b %ERRORLEVEL%
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           truncate -s 64M "$RUNNER_TEMP/proof.img"
@@ -255,7 +269,7 @@ jobs:
           mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt" || true
           mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt" || true
           test -s "$RUNNER_TEMP/startnet-proof.txt" || { echo "Guest did not write startnet proof to the shared FAT disk."; exit 1; }
-          grep -q 'WINPE_STARTNET_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "startnet marker missing."; cat "$RUNNER_TEMP/startnet-proof.txt"; exit 1; }
+          grep -q 'WINPE_START_CMD_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "startnet marker missing."; cat "$RUNNER_TEMP/startnet-proof.txt"; exit 1; }
           grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not verified inside the guest."; cat "$RUNNER_TEMP/procscan-output.txt" 2>/dev/null || true; exit 1; }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
