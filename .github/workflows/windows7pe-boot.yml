@@ -186,11 +186,14 @@ jobs:
             done
           }
           {
-            printf 'sendkey meta_l-r\n'
+            printf 'sendkey ctrl-esc\n'
             sleep 2
-            type_text "cmd /k e:\\launch.cmd"
+            type_text "cmd"
             printf 'sendkey ret\n'
-          } | socat -T 20 - UNIX-CONNECT:"$MONITOR"
+            sleep 5
+            type_text "e:\\launch.cmd"
+            printf 'sendkey ret\n'
+          } | socat -T 30 - UNIX-CONNECT:"$MONITOR"
           echo "Launch command sent to WinPE."
           sleep 70
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
