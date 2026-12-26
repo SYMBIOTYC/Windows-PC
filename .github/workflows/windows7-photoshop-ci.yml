@@ -137,14 +137,18 @@ jobs:
           gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/tiny10.qcow2" --decrypt "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Run Tiny10 (Windows 10) VM
-        timeout-minutes: 45
+        timeout-minutes: 180
         shell: bash
         run: |
           set -euo pipefail
           [[ "$RUN_MINUTES" =~ ^[0-9]+$ ]] && (( RUN_MINUTES >= 1 && RUN_MINUTES <= 300 ))
-          ACCEL=tcg
-          if [[ -r /dev/kvm && -w /dev/kvm ]] && grep -qm1 -E 'vmx|svm' /proc/cpuinfo; then ACCEL=kvm; fi
-          echo "QEMU accelerator: $ACCEL" | tee -a "$GITHUB_STEP_SUMMARY"
+          ACCEL=tcg,thread=multi
+          ACCEL_LABEL="TCG (multi-threaded)"
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && grep -qm1 -E 'vmx|svm' /proc/cpuinfo; then
+            ACCEL=kvm
+            ACCEL_LABEL=KVM
+          fi
+          echo "QEMU accelerator: $ACCEL_LABEL" | tee -a "$GITHUB_STEP_SUMMARY"
           SERIAL_LOG="$RUNNER_TEMP/tiny10-serial.log"
           QEMU_DEBUG_LOG="$RUNNER_TEMP/qemu-debug.log"
           SCREEN="$RUNNER_TEMP/tiny10-guest-screen.ppm"
@@ -184,7 +188,7 @@ jobs:
             diagnostic_dump
           }
           trap cleanup_vm EXIT
-          QEMU_ARGS=(-name windows10-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
+          QEMU_ARGS=(-name windows10-photoshop -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
             -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
