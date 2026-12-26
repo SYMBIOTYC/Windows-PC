@@ -137,6 +137,7 @@ jobs:
           gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/tiny10.qcow2" --decrypt "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Run Tiny10 (Windows 10) VM
+        timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
@@ -157,7 +158,7 @@ jobs:
               monitor_command "info status" || true
               monitor_command "screendump $SCREEN" || true
               if [[ -s "$SCREEN" ]]; then
-                tesseract "$SCREEN" "$RUNNER_TEMP/tiny10-guest-screen" 2>/dev/null || true
+                timeout --signal=TERM --kill-after=5s 20s tesseract "$SCREEN" "$RUNNER_TEMP/tiny10-guest-screen" 2>/dev/null || echo "Guest OCR skipped (timeout or OCR error)."
                 if [[ -f "$OCR" ]]; then
                   echo "::group::Guest display OCR"
                   cat "$OCR"
