@@ -190,11 +190,10 @@ jobs:
             done
           }
           {
-            printf 'sendkey ctrl-esc\n'
-            sleep 2
-            type_text "cmd"
-            printf 'sendkey ret\n'
-            sleep 5
+            printf 'mouse_move -305 352\n'
+            printf 'mouse_button 1\n'
+            printf 'mouse_button 0\n'
+            sleep 4
             type_text "e:\\launch.cmd"
             printf 'sendkey ret\n'
           } | socat -T 30 - UNIX-CONNECT:"$MONITOR"
