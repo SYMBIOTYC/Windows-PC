@@ -119,7 +119,7 @@ jobs:
           test -s "$SYSTEM32_DIR/startnet.cmd"
           wimlib-imagex unmount "$MOUNT" --commit
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
-          read -r BOOT_LBA ISO_WIM_BYTES < <(sed -nE 's/.*File data lba: ([0-9]+), ([0-9]+) bytes.*/\1 \2/p' "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
+          read -r BOOT_LBA ISO_WIM_BYTES < <(sed -nE "s/.*File data lba:[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+).*/\\1 \\2/p" "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
           test -n "$BOOT_LBA" && test -n "$ISO_WIM_BYTES" || { echo "Could not resolve original boot.wim ISO extent"; cat "$RUNNER_TEMP/boot-wim-lba.txt"; exit 1; }
           echo "Original boot.wim extent: LBA=$BOOT_LBA bytes=$ISO_WIM_BYTES; modified WIM bytes=$NEW_WIM_BYTES"
           if (( NEW_WIM_BYTES > ISO_WIM_BYTES )); then
