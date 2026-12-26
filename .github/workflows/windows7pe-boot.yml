@@ -165,14 +165,8 @@ jobs:
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
           echo WINPE_START_CMD_RUNNING
-          set "LAUNCH_DRIVE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
-          if defined LAUNCH_DRIVE (
-            echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
-            start "" cmd.exe /k "call %LAUNCH_DRIVE%\launch.cmd"
-          ) else (
-            echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
-          )
+          call "%SystemRoot%\System32\startnet.cmd"
+          echo WINPE_STARTNET_RETURNED
           exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
@@ -240,24 +234,22 @@ jobs:
           cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
           @echo off
           set "PS_EXE="
+          set "PROOF_DRIVE="
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          if not defined PROOF_DRIVE exit /b 3
           if not defined PS_EXE (
-            echo PHOTOSHOP_CS6_NOT_FOUND
+            echo PHOTOSHOP_CS6_NOT_FOUND>"%PROOF_DRIVE%\photoshop-process-proof.txt"
             exit /b 2
           )
-          echo PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE%
-          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
+          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>"%PROOF_DRIVE%\photoshop-process-proof.txt"
           start "" "%PS_EXE%"
-          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
-          echo PROCESS_SCAN_STARTED
-          "%~dp0procscan.exe" > X:\procscan-output.txt 2>&1
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          echo PROCESS_SCAN_STARTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          "%~dp0procscan.exe" > "%PROOF_DRIVE%\procscan-output.txt" 2>&1
           set "SCAN_EXIT=%ERRORLEVEL%"
-          echo PROCESS_SCAN_EXIT=%SCAN_EXIT%
-          if "%SCAN_EXIT%"=="0" (
-            echo PHOTOSHOP_PROCESS_FOUND
-          ) else (
-            echo PHOTOSHOP_PROCESS_NOT_FOUND
-          )
+          echo PROCESS_SCAN_EXIT=%SCAN_EXIT%>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          type "%PROOF_DRIVE%\procscan-output.txt"
           exit /b %SCAN_EXIT%
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
