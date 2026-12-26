@@ -179,7 +179,11 @@ jobs:
           unzip -t "$RUNNER_TEMP/photoshop.zip" | tail -n 2
           unzip -q "$RUNNER_TEMP/photoshop.zip" -d "$RUNNER_TEMP/software/PhotoshopCS6Portable"
           echo "=== Photoshop archive layout ==="
-          unzip -Z1 "$RUNNER_TEMP/photoshop.zip" | grep -iE '(^|/)Photoshop\.exe$|PhotoshopCS6Portable\.ini          cat > "$RUNNER_TEMP/software/procscan.c" <<'C'
+          unzip -Z1 "$RUNNER_TEMP/photoshop.zip" | grep -iE '(^|/)Photoshop\.exe$|PhotoshopCS6Portable\.ini$' | head -30 || true
+          EXE="$(find "$RUNNER_TEMP/software/PhotoshopCS6Portable" -type f -iname Photoshop.exe -print -quit)"
+          test -n "$EXE" && test -s "$EXE" || { echo "Photoshop.exe missing after extraction"; find "$RUNNER_TEMP/software/PhotoshopCS6Portable" -maxdepth 5 -type f | head -100; exit 1; }
+          echo "Photoshop executable located: $EXE ($(stat -c %s "$EXE") bytes)"
+          cat > "$RUNNER_TEMP/software/procscan.c" <<'C'
           #include <windows.h>
           #include <tlhelp32.h>
           #include <stdio.h>
