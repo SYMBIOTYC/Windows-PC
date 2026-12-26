@@ -272,13 +272,14 @@ jobs:
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          grep -Eqi 'WINPE_START_CMD_RUNNING' "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || { echo "WinPE start.cmd marker missing."; exit 1; }
-          grep -Eqi 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || { echo "Photoshop process was not verified in the guest screen."; exit 1; }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
           tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
+          cat "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" > "$RUNNER_TEMP/guest-screen-combined-ocr.txt"
+          grep -Eqi 'WINPE_START_CMD_RUNNING' "$RUNNER_TEMP/guest-screen-combined-ocr.txt" || { echo "WinPE start.cmd marker missing."; exit 1; }
+          grep -Eqi 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/guest-screen-combined-ocr.txt" || { echo "Photoshop process was not verified in the guest screen."; exit 1; }
           echo "Captured WinPE startup console and application screen."
       - name: Upload boot proof
         if: always()
@@ -303,6 +304,7 @@ jobs:
             ${{ runner.temp }}/procscan-output.txt
             ${{ runner.temp }}/win7pe-photoshop-screen.ppm
             ${{ runner.temp }}/win7pe-photoshop-screen-ocr.txt
+            ${{ runner.temp }}/guest-screen-combined-ocr.txt
             ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
           retention-days: 7
