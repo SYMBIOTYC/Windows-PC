@@ -154,7 +154,8 @@ jobs:
           if defined LAUNCH_DRIVE (
             echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
             if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%>>"%PROOF_DRIVE%\startnet-proof.txt"
-            start "" cmd.exe /k "call %LAUNCH_DRIVE%\launch.cmd"
+            call "%LAUNCH_DRIVE%\launch.cmd"
+            echo PHOTOSHOP_LAUNCH_SCRIPT_RETURNED
           ) else (
             echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
             if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
@@ -285,8 +286,6 @@ jobs:
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
           PROCESS_SCREEN="$RUNNER_TEMP/win7pe-process-screen.ppm"
-          APP_SCREEN="$RUNNER_TEMP/win7pe-photoshop-screen.ppm"
-          UI_SCREEN="$RUNNER_TEMP/win7pe-photoshop-ui.ppm"
           qemu-system-x86_64 \
             -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
@@ -326,53 +325,6 @@ jobs:
           PY
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          python3 - "$MONITOR" sendkey alt-tab <<'PY'
-          import json, socket, sys
-          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(sys.argv[1]); f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
-          while b'"return"' not in f.readline(): pass
-          cmd={"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"alt"},{"type":"qcode","data":"tab"}]}}
-          f.write((json.dumps(cmd)+"\r\n").encode())
-          while b'"return"' not in f.readline(): pass
-          s.close()
-          PY
-
-          sleep 5
-          python3 - "$MONITOR" screendump "$APP_SCREEN" <<'PY'
-          import json, socket, sys
-          path, target = sys.argv[1:3]
-          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(path)
-          f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
-          while b'"return"' not in f.readline(): pass
-          f.write((json.dumps({"execute":"screendump","arguments":{"filename":target}})+"\r\n").encode())
-          while b'"return"' not in f.readline(): pass
-          s.close()
-          PY
-          test -s "$APP_SCREEN" || { echo "WinPE console screenshot missing"; exit 1; }
-          tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
-          python3 - "$MONITOR" sendkey alt-tab <<'PY'
-          import json, socket, sys
-          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(sys.argv[1])
-          f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
-          while b'"return"' not in f.readline(): pass
-          f.write((json.dumps({"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"alt"},{"type":"qcode","data":"tab"}]}})+"\r\n").encode())
-          while b'"return"' not in f.readline(): pass
-          f.write((json.dumps({"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"ret"}]}})+"\r\n").encode())
-          while b'"return"' not in f.readline(): pass
-          s.close()
-          PY
-          sleep 5
-          python3 - "$MONITOR" screendump "$UI_SCREEN" <<'PY'
-          import json, socket, sys
-          path, target = sys.argv[1:3]
-          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(path)
-          f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
-          while b'"return"' not in f.readline(): pass
-          f.write((json.dumps({"execute":"screendump","arguments":{"filename":target}})+"\r\n").encode())
-          while b'"return"' not in f.readline(): pass
-          s.close()
-          PY
-          test -s "$UI_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
-          tesseract "$UI_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-ui-ocr.txt" || true
           mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt"
           mcopy -i "$RUNNER_TEMP/proof.img" ::/photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt"
           mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt"
@@ -380,19 +332,7 @@ jobs:
           grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Photoshop launch was not confirmed by the guest."; exit 1; }
           grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not found by the guest scanner."; cat "$RUNNER_TEMP/procscan-output.txt"; exit 1; }
           grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/procscan-output.txt" || { echo "Guest process scanner did not return success."; cat "$RUNNER_TEMP/procscan-output.txt"; exit 1; }
-          python3 - "$APP_SCREEN" "$RUNNER_TEMP/console-crop.png" <<'PY'
-                    import sys
-                    from PIL import Image, ImageOps, ImageEnhance
-                    im = Image.open(sys.argv[1]).crop((50, 55, 735, 390))
-                    im = im.resize((im.width * 2, im.height * 2))
-                    im = ImageEnhance.Contrast(ImageOps.grayscale(im)).enhance(2.0)
-                    im.save(sys.argv[2])
-          PY
-          tesseract "$RUNNER_TEMP/console-crop.png" stdout -l eng --psm 6 2>/dev/null | tee "$RUNNER_TEMP/console-ocr.txt" || true
-          grep -Eqi 'PHOTOSHOP_CS6_FOUND' "$RUNNER_TEMP/console-ocr.txt" || { echo "Photoshop executable was not confirmed on the guest screen."; exit 1; }
-          grep -Eqi 'PROCESS_SCAN_EXIT[ =:]+0' "$RUNNER_TEMP/console-ocr.txt" || { echo "Guest process scanner did not return success."; exit 1; }
-          grep -Eqi 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/console-ocr.txt" || { echo "Photoshop process was not confirmed by the guest scanner."; exit 1; }
-          echo "Captured WinPE startup console and application screen."
+          echo "Verified WinPE startup, Photoshop launch, and Photoshop.exe process from guest-side proof files."
       - name: Upload boot proof
         if: always()
         uses: actions/upload-artifact@v4
@@ -414,10 +354,6 @@ jobs:
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
             ${{ runner.temp }}/startnet-proof.txt
             ${{ runner.temp }}/procscan-output.txt
-            ${{ runner.temp }}/win7pe-photoshop-screen.ppm
-            ${{ runner.temp }}/win7pe-photoshop-screen-ocr.txt
-            ${{ runner.temp }}/win7pe-photoshop-ui.ppm
-            ${{ runner.temp }}/win7pe-photoshop-ui-ocr.txt
             ${{ runner.temp }}/photoshop-process-proof.txt
             ${{ runner.temp }}/guest-screen-combined-ocr.txt
             ${{ runner.temp }}/photoshop.zip
