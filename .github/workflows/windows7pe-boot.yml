@@ -157,7 +157,7 @@ jobs:
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
             -drive "file=$RUNNER_TEMP/win7pe-memdisk.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
-            -vga std -display none \
+            -vga std -display none -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
             -daemonize -pidfile "$PIDFILE" -no-reboot
