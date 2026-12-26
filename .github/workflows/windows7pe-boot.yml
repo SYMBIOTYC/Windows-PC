@@ -129,7 +129,13 @@ PY
           find "$MOUNT" -type f -iname start.cmd -print -exec cat {} \; | tee "$RUNNER_TEMP/startcmd-original.txt" || true
           SYSTEM32_DIR="$(find "$MOUNT/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
           test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "WinPE System32 directory not found"; find "$MOUNT/Windows" -maxdepth 2 -type d | head -80; exit 1; }
-          echo "Preserving original Win7PE winpeshl.ini; its LaunchApps calls hide.exe start.cmd."
+          cat > "$SYSTEM32_DIR/winpeshl.ini" <<'INI'
+          [LaunchApps]
+          MountPEmedia.exe
+          "X:\Windows\System32\cmd.exe /k X:\Windows\System32\start.cmd"
+          INI
+          grep -Fq 'cmd.exe /k X:\Windows\System32\start.cmd' "$SYSTEM32_DIR/winpeshl.ini"
+          echo "Diagnostic startup now invokes start.cmd by absolute path in a visible command shell."
           echo "=== Existing WinPE startup configuration ==="
           { find "$MOUNT/Windows" -type f -iname 'winpeshl.ini' -print; find "$MOUNT/Windows" -type f -iname 'startnet.cmd' -print; find "$MOUNT/Windows" -type f -iname 'start.cmd' -print; find "$MOUNT/Windows" -type f -iname 'pecmd.ini' -print; find "$MOUNT/Windows" -type f -iname 'win7pe.ini' -print; } | sort -u | tee "$RUNNER_TEMP/winpe-startup-files.txt"
           while IFS= read -r cfg; do
