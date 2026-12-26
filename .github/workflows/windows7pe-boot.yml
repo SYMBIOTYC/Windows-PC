@@ -60,7 +60,8 @@ jobs:
           echo "STAGE: mount WinPE boot.wim"
           wimlib-imagex info "$BOOT_WIM"
           wimlib-imagex mount "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
-          cat >> "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
+          mkdir -p "$RUNNER_TEMP/wim-mount/Windows/System32"
+          cat > "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
           echo WIN7PE_STARTNET_REACHED
           wpeinit
           for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
@@ -75,7 +76,10 @@ jobs:
           :photoshop_done
           CMD
           wimlib-imagex unmount "$RUNNER_TEMP/wim-mount" --commit
-          xorriso -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" /sources/boot.wim -commit >/dev/null 2>&1
+          BOOT_REL="${BOOT_WIM#"$RUNNER_TEMP/pe-work/iso"}"
+          test -n "$BOOT_REL" || { echo "Could not derive boot.wim ISO path"; exit 1; }
+          echo "Replacing WinPE image at ISO path: $BOOT_REL"
+          xorriso -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
           test -s "$RUNNER_TEMP/win7pe-photoshop.iso"
           echo "Photoshop CS6 launch media prepared; Windows PE startnet.cmd will search the SOFTWARE CD and request launch." >> "$GITHUB_STEP_SUMMARY"
       - name: Boot Windows 7 PE in QEMU (3-minute limit)
