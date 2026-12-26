@@ -155,9 +155,14 @@ jobs:
               monitor_command "screendump $SCREEN" || true
               if [[ -s "$SCREEN" ]]; then
                 tesseract "$SCREEN" "$RUNNER_TEMP/tiny10-guest-screen" 2>/dev/null || true
-                [[ -f "$OCR" ]] && { echo "::group::Guest display OCR"; cat "$OCR"; echo "::endgroup::"; }
+                if [[ -f "$OCR" ]]; then
+                  echo "::group::Guest display OCR"
+                  cat "$OCR"
+                  echo "::endgroup::"
+                fi
               fi
             fi
+            return 0
           }
           diagnostic_dump() {
             echo "::group::VM serial console"; tail -n 160 "$SERIAL_LOG" 2>/dev/null || true; echo "::endgroup::"
@@ -240,7 +245,7 @@ jobs:
             echo "## Windows 10 + Photoshop remote desktop"
             echo "- noVNC: $NOVNC_URL/vnc.html"
             echo "- Username: runner"
-            echo "- Password: derived locally from the repository secret `WINDOWS_VM_ENCRYPTION_KEY`:"
+            echo "- Password: derived locally from the repository secret WINDOWS_VM_ENCRYPTION_KEY:"
             echo '  `printf "%s" "${WINDOWS_VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32`'
             echo "- This temporary URL is valid only while this Actions job is running."
           } >> "$GITHUB_STEP_SUMMARY"
