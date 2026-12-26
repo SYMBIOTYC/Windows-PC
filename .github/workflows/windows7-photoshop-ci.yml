@@ -1,5 +1,8 @@
 name: Tiny10 (Windows 10) + Photoshop CS6 VM
 on:
+  push:
+    paths:
+      - ".github/workflows/windows7-photoshop-ci.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -13,7 +16,7 @@ on:
       run_minutes:
         description: VM runtime (1-300 minutes)
         required: true
-        default: "300"
+        default: "180"
         type: string
       windows_iso_sha256:
         description: Optional Tiny10 ISO SHA-256
@@ -28,16 +31,16 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VM_MODE: ${{ inputs.mode }}
-      RUN_MINUTES: ${{ inputs.run_minutes }}
+      VM_MODE: ${{ inputs.mode || 'build' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '180' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr
+          sudo apt-get install -y qemu-system-x86 qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
       - name: Download Windows and prepare Photoshop media
-        if: inputs.mode == 'build'
+        if: github.event_name == 'push' || inputs.mode == 'build'
         env:
           ISO_URL: https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -83,7 +86,7 @@ jobs:
           echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/tiny10.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           echo "PHOTOSHOP_ZIP_SHA256=$(sha256sum "$RUNNER_TEMP/photoshop-cs6-portable.zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Create unattended Windows setup media
-        if: inputs.mode == 'build'
+        if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/answer"
@@ -171,9 +174,9 @@ jobs:
             diagnostic_dump
           }
           trap cleanup_vm EXIT
-          QEMU_ARGS=(-name tiny10-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
+          QEMU_ARGS=(-name windows10-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
-            -vga std -display none -serial "file:$SERIAL_LOG"
+            -vga std -display none -vnc 127.0.0.1:5900 -serial "file:$SERIAL_LOG"
             -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
             -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$PIDFILE")
           if [[ "$VM_MODE" == "build" ]]; then
@@ -185,6 +188,57 @@ jobs:
           else QEMU_ARGS+=(-boot order=c); fi
           echo "Starting QEMU with serial, guest-error and CPU-reset logging..."
           qemu-system-x86_64 "${QEMU_ARGS[@]}"
+          # Browser access is protected by HTTP Basic Auth; derive a dedicated password
+          # from the repository-only encryption secret without printing the secret.
+          NOVNC_PASSWORD="$(printf '%s' "${VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32)"
+          test -n "$NOVNC_PASSWORD"
+          echo "::add-mask::$NOVNC_PASSWORD"
+          git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
+          git clone --depth 1 https://github.com/novnc/websockify "$RUNNER_TEMP/noVNC/utils/websockify"
+          ln -s "$RUNNER_TEMP/noVNC/vnc.html" "$RUNNER_TEMP/noVNC/index.html"
+          "$RUNNER_TEMP/noVNC/utils/novnc_proxy" --vnc 127.0.0.1:5900 --listen 127.0.0.1:6080 > "$RUNNER_TEMP/novnc.log" 2>&1 &
+          printf 'runner:%s\n' "$(openssl passwd -apr1 "$NOVNC_PASSWORD")" | sudo tee /etc/nginx/.htpasswd >/dev/null
+          sudo chmod 640 /etc/nginx/.htpasswd
+          sudo tee /etc/nginx/sites-available/windows-novnc >/dev/null <<'NGINX'
+          server {
+            listen 127.0.0.1:6081;
+            server_name _;
+            location / {
+              auth_basic "Windows Photoshop VM";
+              auth_basic_user_file /etc/nginx/.htpasswd;
+              proxy_pass http://127.0.0.1:6080;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $host;
+            }
+          }
+          NGINX
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo ln -s /etc/nginx/sites-available/windows-novnc /etc/nginx/sites-enabled/windows-novnc
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl --fail --silent http://127.0.0.1:6081/ >/dev/null
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:6081 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          for _ in $(seq 1 60); do
+            NOVNC_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [[ -n "$NOVNC_URL" ]] && break
+            kill -0 "$TUNNEL_PID" 2>/dev/null || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+            sleep 2
+          done
+          [[ -n "${NOVNC_URL:-}" ]] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Cloudflare quick tunnel did not provide a URL"; exit 1; }
+          {
+            echo "## Windows 10 + Photoshop remote desktop"
+            echo "- noVNC: $NOVNC_URL/vnc.html"
+            echo "- Username: runner"
+            echo "- Password: derived locally from the repository secret `WINDOWS_VM_ENCRYPTION_KEY`:"
+            echo '  `printf "%s" "${WINDOWS_VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32`'
+            echo "- This temporary URL is valid only while this Actions job is running."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Authenticated noVNC is ready: $NOVNC_URL/vnc.html"
           echo "VM started; runtime limit: $RUN_MINUTES minutes."
           echo "VM started; runtime limit: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
           for ((elapsed=0; elapsed<RUN_MINUTES*60; elapsed+=30)); do
@@ -196,11 +250,12 @@ jobs:
           done
           echo "VM runtime window completed."
           diagnostic_dump
+          kill "$TUNNEL_PID" 2>/dev/null || true
           trap - EXIT
           cleanup_vm
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Verify Windows and Photoshop files inside VM
-        if: inputs.mode == 'build'
+        if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
           set -euo pipefail
           sudo modprobe nbd max_part=8
@@ -217,7 +272,7 @@ jobs:
           grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt
           echo "Verified: Tiny10 (Windows 10) boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
       - name: Encrypt and publish reusable VM image
-        if: inputs.mode == 'build'
+        if: github.event_name == 'push' || inputs.mode == 'build'
         env:
           VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
         run: |
