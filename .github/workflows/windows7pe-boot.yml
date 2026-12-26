@@ -104,6 +104,12 @@ jobs:
           wimlib-imagex mountrw "$BOOT_WIM" 1 "$MOUNT"
           SYSTEM32_DIR="$(find "$MOUNT/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
           test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "WinPE System32 directory not found"; find "$MOUNT/Windows" -maxdepth 2 -type d | head -80; exit 1; }
+          echo "=== Existing WinPE startup configuration ==="
+          find "$MOUNT/Windows" -type f \\( -iname 'winpeshl.ini' -o -iname 'startnet.cmd' -o -iname 'pecmd.ini' -o -iname 'win7pe.ini' \\) -print | tee "$RUNNER_TEMP/winpe-startup-files.txt"
+          while IFS= read -r cfg; do
+            echo "----- $cfg -----"
+            sed -n '1,220p' "$cfg"
+          done < "$RUNNER_TEMP/winpe-startup-files.txt"
           cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
           @echo off
           wpeinit
@@ -258,6 +264,7 @@ jobs:
             ${{ runner.temp }}/patched-eltorito-report.txt
             ${{ runner.temp }}/rebuilt-boot-files.txt
             ${{ runner.temp }}/boot-wim-info.txt
+            ${{ runner.temp }}/winpe-startup-files.txt
             ${{ runner.temp }}/boot-wim-lba.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
