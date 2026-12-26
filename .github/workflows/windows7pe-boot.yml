@@ -102,6 +102,8 @@ jobs:
           test -w "$BOOT_WIM" && test -w "$(dirname "$BOOT_WIM")"
           wimlib-imagex info "$BOOT_WIM" | tee "$RUNNER_TEMP/boot-wim-info.txt"
           wimlib-imagex mountrw "$BOOT_WIM" 1 "$MOUNT"
+          find "$MOUNT" -type f -iname winpeshl.ini -print -exec cat {} \\; | tee "$RUNNER_TEMP/winpeshl-original.txt" || true
+          find "$MOUNT" -type f -iname startnet.cmd -print -exec cat {} \\; | tee "$RUNNER_TEMP/startnet-original.txt" || true
           SYSTEM32_DIR="$(find "$MOUNT/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
           test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "WinPE System32 directory not found"; find "$MOUNT/Windows" -maxdepth 2 -type d | head -80; exit 1; }
           echo "=== Existing WinPE startup configuration ==="
@@ -266,6 +268,8 @@ jobs:
             ${{ runner.temp }}/boot-wim-info.txt
             ${{ runner.temp }}/winpe-startup-files.txt
             ${{ runner.temp }}/boot-wim-lba.txt
+            ${{ runner.temp }}/winpeshl-original.txt
+            ${{ runner.temp }}/startnet-original.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
             ${{ runner.temp }}/startnet-proof.txt
