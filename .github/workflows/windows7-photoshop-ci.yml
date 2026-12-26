@@ -145,7 +145,7 @@ jobs:
           MONITOR="$RUNNER_TEMP/qemu-monitor.sock"
           PIDFILE="$RUNNER_TEMP/qemu.pid"
           : > "$SERIAL_LOG"; : > "$QEMU_DEBUG_LOG"
-          monitor_command() { printf "%s\\n" "$1" | socat -T 5 - UNIX-CONNECT:"$MONITOR"; }
+          monitor_command() { printf '%s\n' "$1" | socat -T 5 - UNIX-CONNECT:"$MONITOR"; }
           capture_guest_screen() {
             if [[ -S "$MONITOR" ]]; then
               monitor_command "info status" || true
@@ -164,7 +164,7 @@ jobs:
           }
           cleanup_vm() {
             if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-              printf "system_powerdown\\n" | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true
+              printf '%s\n' 'system_powerdown' | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true
               for _ in $(seq 1 90); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 1; done
               kill "$(cat "$PIDFILE")" 2>/dev/null || true
             fi
