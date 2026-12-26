@@ -219,7 +219,9 @@ jobs:
           sudo ln -s /etc/nginx/sites-available/windows-novnc /etc/nginx/sites-enabled/windows-novnc
           sudo nginx -t
           sudo systemctl restart nginx
-          curl --fail --silent http://127.0.0.1:6081/ >/dev/null
+          # A 401 is the expected healthy response: nginx must reject anonymous access.
+          AUTH_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6081/)"
+          [[ "$AUTH_STATUS" == "401" ]] || { echo "Authenticated noVNC proxy health check failed (HTTP $AUTH_STATUS)"; exit 1; }
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x "$RUNNER_TEMP/cloudflared"
           "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:6081 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
