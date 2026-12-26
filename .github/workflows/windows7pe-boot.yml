@@ -18,13 +18,36 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64
+      - name: Cache Windows 7 PE x64 ISO
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Win7PE_x64.iso
+          key: win7pe-x64-2542efd11c3b4695ef8d29858bcda826bf7b8281
       - name: Download and verify Windows 7 PE x64 ISO
         run: |
           set -euo pipefail
           ISO="$RUNNER_TEMP/Win7PE_x64.iso"
-          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 30 --output "$ISO" "https://ia601903.us.archive.org/12/items/win-7-pe/Win7PE_x64.iso"
+          EXPECTED="2542efd11c3b4695ef8d29858bcda826bf7b8281"
+          if [[ ! -s "$ISO" ]] || [[ "$(sha1sum "$ISO" | cut -d' ' -f1)" != "$EXPECTED" ]]; then
+            rm -f "$ISO" "$RUNNER_TEMP/win7pe-part-"*.bin
+            total=577822720
+            chunk=$(( (total + 7) / 8 ))
+            pids=()
+            for i in $(seq 0 7); do
+              start=$((i * chunk)); end=$((start + chunk - 1))
+              (( end >= total )) && end=$((total - 1))
+              part="$RUNNER_TEMP/win7pe-part-$(printf '%02d' "$i").bin"
+              (curl --fail --silent --show-error --location --retry 3 --retry-all-errors --range "$start-$end" "https://ia601903.us.archive.org/12/items/win-7-pe/Win7PE_x64.iso" -o "$part"; test "$(stat -c %s "$part")" -eq $((end-start+1))) &
+              pids+=("$!")
+            done
+            for pid in "${pids[@]}"; do wait "$pid"; done
+            cat "$RUNNER_TEMP"/win7pe-part-*.bin > "$ISO"
+            rm -f "$RUNNER_TEMP"/win7pe-part-*.bin
+          else
+            echo "Using cached Win7PE x64 ISO."
+          fi
           test "$(stat -c %s "$ISO")" -eq 577822720
-          echo "2542efd11c3b4695ef8d29858bcda826bf7b8281  $ISO" | sha1sum --check -
+          echo "$EXPECTED  $ISO" | sha1sum --check -
           file "$ISO"
           echo "Verified x64 Win7PE ISO (577,822,720 bytes)."
       - name: Prepare Photoshop CS6 launch media and process verifier
