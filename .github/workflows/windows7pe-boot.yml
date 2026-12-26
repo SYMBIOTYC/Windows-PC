@@ -69,7 +69,7 @@ jobs:
           SECONDS_TO_RUN="${{ inputs.boot_seconds }}"
           [[ "$SECONDS_TO_RUN" =~ ^[0-9]+$ ]] || exit 2
           (( SECONDS_TO_RUN > 0 && SECONDS_TO_RUN <= 180 )) || exit 2
-          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
+          ISO="$RUNNER_TEMP/win7pe-photoshop.iso"
           SERIAL="$RUNNER_TEMP/win7pe-serial.log"
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
@@ -80,8 +80,9 @@ jobs:
           echo "QEMU accelerator: $ACCEL"
           qemu-system-x86_64 \
             -name win7pe-super-lite-50mb \
-            -machine pc,accel="$ACCEL" -cpu qemu64 -smp 2 -m 2048 \
-            -drive "file=$ISO,media=cdrom,readonly=on" -boot order=d \
+            -machine pc,accel="$ACCEL" -cpu qemu64 -smp 2 -m 4096 \
+            -drive "file=$ISO,media=cdrom,readonly=on" \
+            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
             -vga std -display none -serial "file:$SERIAL" \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
