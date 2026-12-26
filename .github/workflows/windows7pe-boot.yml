@@ -63,8 +63,10 @@ jobs:
           chmod u+rw "$BOOT_WIM"
           test -w "$(dirname "$BOOT_WIM")" && test -w "$BOOT_WIM" || { echo "boot.wim or its parent directory is still not writable"; ls -ld "$(dirname "$BOOT_WIM")"; ls -l "$BOOT_WIM"; exit 1; }
           wimlib-imagex mountrw "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
-          test -d "$RUNNER_TEMP/wim-mount/Windows/System32" || { echo "Mounted WIM has no Windows/System32 directory"; find "$RUNNER_TEMP/wim-mount" -maxdepth 3 -type d | head -n 80; exit 1; }
-          cat > "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
+          SYSTEM32_DIR="$(find "$RUNNER_TEMP/wim-mount/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
+          test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "Mounted WIM has no Windows\System32 directory (case-insensitive lookup)"; find "$RUNNER_TEMP/wim-mount/Windows" -maxdepth 2 -type d | head -n 80; exit 1; }
+          echo "Using WinPE system directory: $SYSTEM32_DIR"
+          cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
           echo WIN7PE_STARTNET_REACHED
           wpeinit
           for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
