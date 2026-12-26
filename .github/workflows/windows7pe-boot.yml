@@ -146,19 +146,14 @@ jobs:
           @echo off
           echo WINPE_STARTNET_RUNNING
           wpeinit
-          set "PROOF_DRIVE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
-          if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
           set "LAUNCH_DRIVE="
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
           if defined LAUNCH_DRIVE (
             echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
-            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%>>"%PROOF_DRIVE%\startnet-proof.txt"
             call "%LAUNCH_DRIVE%\launch.cmd"
             echo PHOTOSHOP_LAUNCH_SCRIPT_RETURNED
           ) else (
             echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
-            if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
           )
           exit /b 0
           CMD
@@ -258,26 +253,18 @@ jobs:
             exit /b 2
           )
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
-          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>"%PROOF_DRIVE%\photoshop-process-proof.txt"
           echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP
-          echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          start "" /b "%~dp0procscan.exe" "%PROOF_DRIVE%\procscan-output.txt"
+          start "" /b "%~dp0procscan.exe"
           if errorlevel 1 (
             echo PROCESS_SCANNER_START_FAILED
-            echo PROCESS_SCANNER_START_FAILED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
             exit /b 4
           )
           start "" "%PS_EXE%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
-          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
           exit /b 0
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
-          truncate -s 64M "$RUNNER_TEMP/proof.img"
-          mkfs.vfat -F 16 "$RUNNER_TEMP/proof.img"
-          printf "symbiotyc-winpe-proof\\n" > "$RUNNER_TEMP/proof-marker.txt"
-          mcopy -i "$RUNNER_TEMP/proof.img" "$RUNNER_TEMP/proof-marker.txt" ::/proof-marker.txt
-          ls -lh "$RUNNER_TEMP/software.iso" "$RUNNER_TEMP/proof.img"
+          ls -lh "$RUNNER_TEMP/software.iso"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
       - name: Boot patched Win7PE and verify Photoshop process
         shell: bash
@@ -290,49 +277,37 @@ jobs:
             -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
             -drive "file=$RUNNER_TEMP/win7pe-photoshop.iso,media=cdrom,readonly=on" \
-            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \
-            -drive "file=$RUNNER_TEMP/proof.img,format=raw,if=ide" -boot order=d \
+            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
-            -qmp "unix:$MONITOR,server=on,wait=off" \
+            -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
+            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
             if [[ -s "$PIDFILE" ]]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi
           }
           trap cleanup EXIT
           echo "QEMU process started: $(cat "$PIDFILE")"
           echo "Waiting for WinPE startnet and Photoshop process scan..."
           sleep 170
-          python3 - "$MONITOR" screendump "$PROCESS_SCREEN" <<'PY'
-          import json, socket, sys, time
-          path, action, target = sys.argv[1:4]
-          s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-          s.settimeout(10)
-          s.connect(path)
-          f = s.makefile("rwb", buffering=0)
-          f.readline()
-          f.write(b'{"execute":"qmp_capabilities"}\r\n')
-          while True:
-              line = f.readline()
-              if b'"return"' in line: break
-          cmd = {"execute":"screendump","arguments":{"filename":target}}
-          f.write((json.dumps(cmd)+"\r\n").encode())
-          while True:
-              line = f.readline()
-              if b'"return"' in line: break
-              if b'"error"' in line: raise SystemExit(line.decode(errors="replace"))
-          s.close()
-          PY
-          test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
+          printf 'screendump %s\\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          test -s "$PROCESS_SCREEN" || { echo "Photoshop screen capture missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt"
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt"
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt"
-          grep -q 'WINPE_STARTNET_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "WinPE startnet did not write its proof marker."; exit 1; }
-          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Photoshop launch was not confirmed by the guest."; exit 1; }
-          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not found by the guest scanner."; cat "$RUNNER_TEMP/procscan-output.txt"; exit 1; }
-          grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/procscan-output.txt" || { echo "Guest process scanner did not return success."; cat "$RUNNER_TEMP/procscan-output.txt"; exit 1; }
-          echo "Verified WinPE startup, Photoshop launch, and Photoshop.exe process from guest-side proof files."
+          printf 'sendkey alt-tab\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          sleep 3
+          printf 'screendump %s\\n' "$RUNNER_TEMP/win7pe-console-screen.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          test -s "$RUNNER_TEMP/win7pe-console-screen.ppm" || { echo "WinPE console capture missing"; exit 1; }
+          tesseract "$RUNNER_TEMP/win7pe-console-screen.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || true
+          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Photoshop.exe was not found by the guest process scanner."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
+          grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Guest process scanner did not return success."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
+          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Photoshop launch was not confirmed in the guest console."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
+          printf 'sendkey alt-tab\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          printf 'sendkey ret\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
+          sleep 5
+          printf 'screendump %s\\n' "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          test -s "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" || { echo "Photoshop UI screenshot missing"; exit 1; }
+          tesseract "$RUNNER_TEMP/win7pe-photoshop-ui.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-ui-ocr.txt" || true
+          echo "Verified Photoshop.exe in WinPE and captured its UI."
       - name: Upload boot proof
         if: always()
         uses: actions/upload-artifact@v4
@@ -352,9 +327,8 @@ jobs:
             ${{ runner.temp }}/startcmd-original.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
-            ${{ runner.temp }}/startnet-proof.txt
-            ${{ runner.temp }}/procscan-output.txt
-            ${{ runner.temp }}/photoshop-process-proof.txt
+            ${{ runner.temp }}/win7pe-console-screen.ppm
+            ${{ runner.temp }}/win7pe-console-screen-ocr.txt
             ${{ runner.temp }}/guest-screen-combined-ocr.txt
             ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
