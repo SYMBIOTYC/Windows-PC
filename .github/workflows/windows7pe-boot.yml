@@ -21,7 +21,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout 240s sudo apt-get -o Acquire::Retries=2 -o Dpkg::Use-Pty=0 update
-          timeout 240s sudo apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3
+          timeout 240s sudo apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3 dosfstools mtools
           command -v qemu-system-x86_64
           command -v wimlib-imagex
           command -v xorriso
@@ -107,13 +107,15 @@ jobs:
           cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
           @echo off
           wpeinit
-          echo WINPE_STARTNET_RUNNING
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
-            echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:
-            start "" cmd.exe /k "call %%D:\launch.cmd"
+          set "PROOF_DRIVE="
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\\startnet-proof.txt"
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\\launch.cmd" (
+            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\\startnet-proof.txt"
+            start "" cmd.exe /k "call %%D:\\launch.cmd"
             goto :eof
           )
-          echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
+          if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\\startnet-proof.txt"
           pause
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
@@ -186,6 +188,8 @@ jobs:
             pause
             exit /b 2
           )
+          set "PROOF_DRIVE="
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           echo PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE%
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
           if exist "%~dp0procscan.exe" (echo PROCESS_SCANNER_FILE_FOUND) else (echo PROCESS_SCANNER_FILE_MISSING)
@@ -198,7 +202,11 @@ jobs:
           pause
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
-          ls -lh "$RUNNER_TEMP/software.iso"
+          truncate -s 64M "$RUNNER_TEMP/proof.img"
+          mkfs.vfat -F 16 "$RUNNER_TEMP/proof.img"
+          printf "symbiotyc-winpe-proof\\n" > "$RUNNER_TEMP/proof-marker.txt"
+          mcopy -i "$RUNNER_TEMP/proof.img" "$RUNNER_TEMP/proof-marker.txt" ::/proof-marker.txt
+          ls -lh "$RUNNER_TEMP/software.iso" "$RUNNER_TEMP/proof.img"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
       - name: Boot patched Win7PE and verify Photoshop process
         shell: bash
@@ -212,7 +220,8 @@ jobs:
             -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
             -drive "file=$RUNNER_TEMP/win7pe-photoshop.iso,media=cdrom,readonly=on" \
-            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
+            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \
+            -drive "file=$RUNNER_TEMP/proof.img,format=raw,if=ide" -boot order=d \
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
@@ -227,10 +236,11 @@ jobs:
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          grep -Eqi 'WINPE_STARTNET_RUNNING|PHOTOSHOP_MEDIA_FOUND_ON' "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || {
-            echo "WinPE boot/startnet proof missing; refusing false-positive QEMU success."
-            exit 1
-          }
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt" || true
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt" || true
+          test -s "$RUNNER_TEMP/startnet-proof.txt" || { echo "Guest did not write startnet proof to the shared FAT disk."; exit 1; }
+          grep -q 'WINPE_STARTNET_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "startnet marker missing."; cat "$RUNNER_TEMP/startnet-proof.txt"; exit 1; }
+          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not verified inside the guest."; cat "$RUNNER_TEMP/procscan-output.txt" 2>/dev/null || true; exit 1; }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
@@ -252,6 +262,8 @@ jobs:
             ${{ runner.temp }}/boot-wim-lba.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
+            ${{ runner.temp }}/startnet-proof.txt
+            ${{ runner.temp }}/procscan-output.txt
             ${{ runner.temp }}/win7pe-photoshop-screen.ppm
             ${{ runner.temp }}/win7pe-photoshop-screen-ocr.txt
             ${{ runner.temp }}/photoshop.zip
