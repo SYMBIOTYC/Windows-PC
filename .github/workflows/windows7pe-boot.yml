@@ -113,7 +113,10 @@ jobs:
           cat > "$SYSTEM32_DIR/winpeshl.ini" <<'INI'
           [LaunchApps]
           MountPEmedia.exe
-          "cmd.exe /k X:\Windows\System32\start.cmd"
+          X:\Windows\System32\cmd.exe, /c X:\Windows\System32\start.cmd
+          "Shortcuts.exe -f %SystemDrive%\Windows\System32\Win7PE.cfg"
+          "PinTool.exe -debug %SystemDrive%\Windows\System32\Win7PE.cfg"
+          "X:\Program Files\PEShell\PEShell.exe"
           INI
           echo "=== Existing WinPE startup configuration ==="
           { find "$MOUNT/Windows" -type f -iname 'winpeshl.ini' -print; find "$MOUNT/Windows" -type f -iname 'startnet.cmd' -print; find "$MOUNT/Windows" -type f -iname 'start.cmd' -print; find "$MOUNT/Windows" -type f -iname 'pecmd.ini' -print; find "$MOUNT/Windows" -type f -iname 'win7pe.ini' -print; } | sort -u | tee "$RUNNER_TEMP/winpe-startup-files.txt"
@@ -153,21 +156,9 @@ jobs:
           exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
-          WINPESHL="$SYSTEM32_DIR/winpeshl.ini"
-          test -s "$WINPESHL" || { echo "winpeshl.ini missing; cannot preserve this Win7PE shell startup chain"; exit 1; }
-          awk 'BEGIN { replaced=0 } {
-            if (tolower($0) ~ /hide .*start\.cmd/) {
-              print "X:\\Windows\\System32\\cmd.exe, /c X:\\Windows\\System32\\start.cmd"
-              replaced=1
-              next
-            }
-            print
-          } END { if (!replaced) exit 2 }' "$WINPESHL" > "$WINPESHL.tmp"
-          mv "$WINPESHL.tmp" "$WINPESHL"
-          grep -Fqi 'cmd.exe, /c X:\\Windows\\System32\\start.cmd' "$WINPESHL"
-          echo "Replaced hidden start.cmd wrapper with explicit WinPE cmd.exe launch."
-          echo "=== Updated winpeshl.ini ==="
-          cat "$WINPESHL"
+          test -s "$SYSTEM32_DIR/winpeshl.ini"
+          echo "Configured WinPE LaunchApps to run start.cmd before the PEShell desktop."
+          cat "$SYSTEM32_DIR/winpeshl.ini"
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
