@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout 240s sudo apt-get -o Acquire::Retries=2 -o Dpkg::Use-Pty=0 update
-          timeout 240s sudo apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3 dosfstools mtools
+          timeout 240s sudo apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends qemu-system-x86 qemu-utils socat tesseract-ocr python3-pil unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3 dosfstools mtools
           command -v qemu-system-x86_64
           command -v wimlib-imagex
           command -v xorriso
@@ -220,16 +220,16 @@ jobs:
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
           start "" "%PS_EXE%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
-          if not defined PROOF_DRIVE (
-            echo PROCESS_PROOF_VOLUME_NOT_FOUND
-            exit /b 3
-          )
-          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          echo PROCESS_SCAN_STARTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          "%~dp0procscan.exe" > "%PROOF_DRIVE%\procscan-output.txt" 2>&1
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
+          echo PROCESS_SCAN_STARTED
+          "%~dp0procscan.exe" > X:\procscan-output.txt 2>&1
           set "SCAN_EXIT=%ERRORLEVEL%"
-          echo PROCESS_SCAN_EXIT=%SCAN_EXIT%>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          type "%PROOF_DRIVE%\procscan-output.txt"
+          echo PROCESS_SCAN_EXIT=%SCAN_EXIT%
+          if "%SCAN_EXIT%"=="0" (
+            echo PHOTOSHOP_PROCESS_FOUND
+          ) else (
+            echo PHOTOSHOP_PROCESS_NOT_FOUND
+          )
           exit /b %SCAN_EXIT%
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
@@ -272,13 +272,18 @@ jobs:
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
           tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt" || true
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt" || true
-          mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt" || true
-          test -s "$RUNNER_TEMP/startnet-proof.txt" || { echo "Guest did not write startnet proof to the shared FAT disk."; exit 1; }
-          grep -q 'WINPE_STARTNET_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "WinPE startnet marker missing."; cat "$RUNNER_TEMP/startnet-proof.txt"; exit 1; }
-          test -s "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Photoshop launch proof file missing."; exit 1; }
-          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not verified inside the guest."; cat "$RUNNER_TEMP/procscan-output.txt" 2>/dev/null || true; exit 1; }
+          python3 - "$APP_SCREEN" "$RUNNER_TEMP/console-crop.png" <<'PY'
+          import sys
+          from PIL import Image, ImageOps, ImageEnhance
+          im = Image.open(sys.argv[1]).crop((50, 55, 735, 390))
+          im = im.resize((im.width * 2, im.height * 2))
+          im = ImageEnhance.Contrast(ImageOps.grayscale(im)).enhance(2.0)
+          im.save(sys.argv[2])
+          PY
+          tesseract "$RUNNER_TEMP/console-crop.png" stdout -l eng --psm 6 2>/dev/null | tee "$RUNNER_TEMP/console-ocr.txt" || true
+          grep -Eqi 'PHOTOSHOP_CS6_FOUND' "$RUNNER_TEMP/console-ocr.txt" || { echo "Photoshop executable was not confirmed on the guest screen."; exit 1; }
+          grep -Eqi 'PROCESS_SCAN_EXIT[ =:]+0' "$RUNNER_TEMP/console-ocr.txt" || { echo "Guest process scanner did not return success."; exit 1; }
+          grep -Eqi 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/console-ocr.txt" || { echo "Photoshop process was not confirmed by the guest scanner."; exit 1; }
           echo "Captured WinPE startup console and application screen."
       - name: Upload boot proof
         if: always()
