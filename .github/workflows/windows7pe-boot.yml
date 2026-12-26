@@ -85,7 +85,8 @@ jobs:
           BOOT_REL="${BOOT_WIM#"$RUNNER_TEMP/pe-work/iso"}"
           test -n "$BOOT_REL" || { echo "Could not derive boot.wim ISO path"; exit 1; }
           echo "Replacing WinPE image at ISO path: $BOOT_REL"
-          xorriso -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
+          rm -f "$RUNNER_TEMP/win7pe-photoshop.iso"
+          xorriso -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any keep -map "$BOOT_WIM" "$BOOT_REL" -commit
           test -s "$RUNNER_TEMP/win7pe-photoshop.iso"
           echo "Photoshop CS6 launch media prepared; Windows PE startnet.cmd will search the SOFTWARE CD and request launch." >> "$GITHUB_STEP_SUMMARY"
       - name: Boot Windows 7 PE in QEMU (3-minute limit)
