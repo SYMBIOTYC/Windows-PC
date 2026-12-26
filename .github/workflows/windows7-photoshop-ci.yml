@@ -43,8 +43,8 @@ jobs:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y docker.io qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
-          sudo systemctl start docker
+          sudo apt-get install -y qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
+          docker version
           sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
       - name: Download Windows and prepare Photoshop media
         if: github.event_name == 'push' || inputs.mode == 'build'
