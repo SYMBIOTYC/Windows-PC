@@ -116,7 +116,7 @@ jobs:
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
             if [[ -S "$MONITOR" ]]; then
-              printf 'quit\\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true
+              printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true
             fi
           }
           trap cleanup EXIT
@@ -126,7 +126,10 @@ jobs:
             sleep 5
           done
           if [[ -S "$MONITOR" ]]; then
-            printf 'screendump %s\\n' "$SCREEN" | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
+            MONITOR_REPLY="$(printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 || true)"
+            printf '%s\n' "$MONITOR_REPLY"
+          else
+            echo "QEMU monitor socket was not created"
           fi
           test -s "$SCREEN" || { echo "VM remained running but screenshot capture failed"; exit 1; }
           tesseract "$SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-screen-ocr.txt" || true
