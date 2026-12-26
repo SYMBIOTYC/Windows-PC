@@ -116,7 +116,7 @@ jobs:
           "cmd.exe /k X:\Windows\System32\start.cmd"
           INI
           echo "=== Existing WinPE startup configuration ==="
-          { find "$MOUNT/Windows" -type f -iname 'winpeshl.ini' -print; find "$MOUNT/Windows" -type f -iname 'startnet.cmd' -print; find "$MOUNT/Windows" -type f -iname 'pecmd.ini' -print; find "$MOUNT/Windows" -type f -iname 'win7pe.ini' -print; } | sort -u | tee "$RUNNER_TEMP/winpe-startup-files.txt"
+          { find "$MOUNT/Windows" -type f -iname 'winpeshl.ini' -print; find "$MOUNT/Windows" -type f -iname 'startnet.cmd' -print; find "$MOUNT/Windows" -type f -iname 'start.cmd' -print; find "$MOUNT/Windows" -type f -iname 'pecmd.ini' -print; find "$MOUNT/Windows" -type f -iname 'win7pe.ini' -print; } | sort -u | tee "$RUNNER_TEMP/winpe-startup-files.txt"
           while IFS= read -r cfg; do
             echo "----- $cfg -----"
             sed -n '1,220p' "$cfg"
@@ -160,6 +160,8 @@ jobs:
           fi
           grep -qi 'startnet\.cmd' "$WINPESHL"
           echo "Injected startnet.cmd into WinPE winpeshl LaunchApps after MountPEmedia.exe."
+          echo "=== Updated winpeshl.ini ==="
+          cat "$WINPESHL"
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
