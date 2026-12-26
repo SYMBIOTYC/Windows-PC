@@ -108,14 +108,14 @@ jobs:
           @echo off
           wpeinit
           set "PROOF_DRIVE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\\proof-marker.txt" set "PROOF_DRIVE=%%D:"
-          if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\\startnet-proof.txt"
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\\launch.cmd" (
-            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\\startnet-proof.txt"
-            start "" cmd.exe /k "call %%D:\\launch.cmd"
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
+            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\startnet-proof.txt"
+            start "" cmd.exe /k "call %%D:\launch.cmd"
             goto :eof
           )
-          if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\\startnet-proof.txt"
+          if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
           pause
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
@@ -189,16 +189,15 @@ jobs:
             exit /b 2
           )
           set "PROOF_DRIVE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           echo PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE%
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
           if exist "%~dp0procscan.exe" (echo PROCESS_SCANNER_FILE_FOUND) else (echo PROCESS_SCANNER_FILE_MISSING)
           start "" "%PS_EXE%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
           echo PROCESS_SCAN_STARTED
-          "%~dp0procscan.exe" > X:\procscan-output.txt 2>&1
+          if defined PROOF_DRIVE "%~dp0procscan.exe" > "%PROOF_DRIVE%\procscan-output.txt" 2>&1
           echo PROCESS_SCAN_EXIT=%ERRORLEVEL%
-          type X:\procscan-output.txt
           pause
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
