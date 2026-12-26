@@ -65,6 +65,9 @@ jobs:
           test -s "$BOOT_WIM" || { echo "boot.wim not found in x64 PE ISO"; find "$TREE" -maxdepth 4 -type f | head -100; exit 1; }
           BOOT_REL="/${BOOT_WIM#"$TREE"/}"
           echo "Selected WIM: $BOOT_REL ($(stat -c %s "$BOOT_WIM") bytes)"
+          chmod u+rwx "$(dirname "$BOOT_WIM")"
+          chmod u+rw "$BOOT_WIM"
+          test -w "$BOOT_WIM" && test -w "$(dirname "$BOOT_WIM")"
           wimlib-imagex info "$BOOT_WIM" | tee "$RUNNER_TEMP/boot-wim-info.txt"
           wimlib-imagex mountrw "$BOOT_WIM" 1 "$MOUNT"
           SYSTEM32_DIR="$(find "$MOUNT/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
