@@ -330,8 +330,8 @@ jobs:
               if b'"error"' in line: raise SystemExit(line.decode(errors="replace"))
           s.close()
           PY
-                    test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
-                    tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
+          test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
+          tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
           python3 - "$MONITOR" sendkey alt-tab <<'PY'
           import json, socket, sys
           s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(sys.argv[1]); f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
