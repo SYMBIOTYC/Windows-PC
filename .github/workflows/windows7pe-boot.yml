@@ -1,5 +1,8 @@
 name: Windows 7 PE 50MB boot test
 on:
+  push:
+    paths:
+      - ".github/workflows/windows7pe-boot.yml"
   workflow_dispatch:
     inputs:
       boot_seconds:
