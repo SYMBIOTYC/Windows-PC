@@ -104,12 +104,10 @@ jobs:
           UEFI_REL="${UEFI_BOOT#"$TREE"/}"
           chmod u+rw "$BIOS_BOOT" "$UEFI_BOOT"
           echo "Rebuilding ISO with BIOS=$BIOS_REL and UEFI=$UEFI_REL"
-          genisoimage -quiet -iso-level 3 -udf -J -joliet-long -R -V Win7PE \
-            -b "$BIOS_REL" -c boot.cat -no-emul-boot -boot-load-size 8 -boot-info-table \
-            -eltorito-alt-boot -e "$UEFI_REL" -no-emul-boot \
-            -o "$RUNNER_TEMP/win7pe-photoshop.iso" "$TREE"
+          xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" \
+            -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
-          echo "Patched boot WIM and rebuilt BIOS/UEFI bootable Win7PE ISO."
+          echo "Patched boot WIM while replaying the original BIOS/UEFI boot metadata."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -203,6 +201,10 @@ jobs:
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
+          grep -Eqi 'WINPE_STARTNET_RUNNING|PHOTOSHOP_MEDIA_FOUND_ON' "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || {
+            echo "WinPE boot/startnet proof missing; refusing false-positive QEMU success."
+            exit 1
+          }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
