@@ -59,8 +59,9 @@ jobs:
           test -n "$BOOT_WIM" && test -s "$BOOT_WIM" || { echo "No non-empty boot.wim found in supplied ISO"; exit 1; }
           echo "STAGE: make extracted boot.wim writable and mount read-write"
           wimlib-imagex info "$BOOT_WIM"
+          chmod u+rwx "$(dirname "$BOOT_WIM")"
           chmod u+rw "$BOOT_WIM"
-          test -w "$BOOT_WIM" || { echo "boot.wim is still not writable"; ls -l "$BOOT_WIM"; exit 1; }
+          test -w "$(dirname "$BOOT_WIM")" && test -w "$BOOT_WIM" || { echo "boot.wim or its parent directory is still not writable"; ls -ld "$(dirname "$BOOT_WIM")"; ls -l "$BOOT_WIM"; exit 1; }
           wimlib-imagex mountrw "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
           test -d "$RUNNER_TEMP/wim-mount/Windows/System32" || { echo "Mounted WIM has no Windows/System32 directory"; find "$RUNNER_TEMP/wim-mount" -maxdepth 3 -type d | head -n 80; exit 1; }
           cat > "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
