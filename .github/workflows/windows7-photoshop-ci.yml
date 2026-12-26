@@ -41,7 +41,9 @@ jobs:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
+          sudo apt-get install -y docker.io qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
+          sudo systemctl start docker
+          sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
       - name: Download Windows and prepare Photoshop media
         if: github.event_name == 'push' || inputs.mode == 'build'
         env:
@@ -180,10 +182,14 @@ jobs:
           }
           cleanup_vm() {
             if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
-            if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+            if docker inspect windows-tiny10-vm >/dev/null 2>&1; then
               printf '%s\n' 'system_powerdown' | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true
-              for _ in $(seq 1 90); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 1; done
-              kill "$(cat "$PIDFILE")" 2>/dev/null || true
+              for _ in $(seq 1 90); do
+                [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" == "true" ]] || break
+                sleep 1
+              done
+              docker stop --time 10 windows-tiny10-vm >/dev/null 2>&1 || true
+              docker rm -f windows-tiny10-vm >/dev/null 2>&1 || true
             fi
             diagnostic_dump
           }
@@ -192,7 +198,7 @@ jobs:
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
             -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
-            -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$PIDFILE")
+            -netdev user,id=n1 -device e1000,netdev=n1)
           if [[ "$VM_MODE" == "build" ]]; then
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
             echo "Photoshop archive SHA-256: $PHOTOSHOP_ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
@@ -200,8 +206,11 @@ jobs:
               -drive "file=$RUNNER_TEMP/answer.iso,media=cdrom,readonly=on"
               -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=c,once=d)
           else QEMU_ARGS+=(-boot order=c); fi
-          echo "Starting QEMU with serial, guest-error and CPU-reset logging..."
-          qemu-system-x86_64 "${QEMU_ARGS[@]}"
+          echo "Starting Windows QEMU guest inside Docker..."
+          DOCKER_ARGS=(--detach --name windows-tiny10-vm --network host --volume "$RUNNER_TEMP:$RUNNER_TEMP")
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then DOCKER_ARGS+=(--device /dev/kvm --privileged); fi
+          docker run "${DOCKER_ARGS[@]}" windows-qemu-runner:latest "${QEMU_ARGS[@]}"
+          docker inspect windows-tiny10-vm --format 'Docker container {{.Id}} running={{.State.Running}}'
           # Browser access is protected by HTTP Basic Auth; derive a dedicated password
           # from the repository-only encryption secret without printing the secret.
           NOVNC_PASSWORD="$(printf '%s' "${VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32)"
@@ -261,7 +270,7 @@ jobs:
           echo "VM started; runtime limit: $RUN_MINUTES minutes."
           echo "VM started; runtime limit: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
           for ((elapsed=0; elapsed<RUN_MINUTES*60; elapsed+=30)); do
-            if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "QEMU exited at ${elapsed}s" >&2; diagnostic_dump; exit 1; fi
+            if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "Dockerized QEMU exited at ${elapsed}s" >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
             echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
             echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
             if (( elapsed % 60 == 0 )); then capture_guest_screen; fi
