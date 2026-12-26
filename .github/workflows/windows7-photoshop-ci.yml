@@ -16,7 +16,7 @@ on:
       run_minutes:
         description: VM runtime (1-300 minutes)
         required: true
-        default: "180"
+        default: "30"
         type: string
       windows_iso_sha256:
         description: Optional Tiny10 ISO SHA-256
@@ -24,6 +24,9 @@ on:
         type: string
 permissions:
   contents: write
+concurrency:
+  group: windows-pc-tiny10-photoshop
+  cancel-in-progress: true
 jobs:
   tiny10-vm:
     runs-on: ubuntu-24.04
@@ -32,7 +35,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VM_MODE: ${{ inputs.mode || 'build' }}
-      RUN_MINUTES: ${{ inputs.run_minutes || '180' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '30' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Install VM and image tools
