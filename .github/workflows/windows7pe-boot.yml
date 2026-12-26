@@ -76,7 +76,7 @@ jobs:
             -vga std -display none -qmp "unix:$MONITOR,server=on,wait=off" \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
-            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
+            if [[ -s "$PIDFILE" ]]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi
           }
           trap cleanup EXIT
           sleep 35
@@ -298,7 +298,7 @@ jobs:
             -netdev user,id=n1 -device e1000,netdev=n1 \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
-            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
+            if [[ -s "$PIDFILE" ]]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi
           }
           trap cleanup EXIT
           echo "QEMU process started: $(cat "$PIDFILE")"
@@ -416,6 +416,9 @@ jobs:
             ${{ runner.temp }}/procscan-output.txt
             ${{ runner.temp }}/win7pe-photoshop-screen.ppm
             ${{ runner.temp }}/win7pe-photoshop-screen-ocr.txt
+            ${{ runner.temp }}/win7pe-photoshop-ui.ppm
+            ${{ runner.temp }}/win7pe-photoshop-ui-ocr.txt
+            ${{ runner.temp }}/photoshop-process-proof.txt
             ${{ runner.temp }}/guest-screen-combined-ocr.txt
             ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
