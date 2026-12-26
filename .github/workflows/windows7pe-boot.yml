@@ -58,6 +58,29 @@ jobs:
           echo "$EXPECTED  $ISO" | sha1sum --check -
           file "$ISO"
           echo "Verified x64 Win7PE ISO (577,822,720 bytes)."
+      - name: Probe unmodified Win7PE ISO boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          MONITOR="$RUNNER_TEMP/original-iso-monitor.sock"
+          PIDFILE="$RUNNER_TEMP/original-iso-qemu.pid"
+          SCREEN="$RUNNER_TEMP/original-iso-screen.ppm"
+          OCR="$RUNNER_TEMP/original-iso-screen-ocr.txt"
+          qemu-system-x86_64 \
+            -name win7pe-original-iso-probe \
+            -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 2048 \
+            -drive "file=$RUNNER_TEMP/Win7PE_x64.iso,media=cdrom,readonly=on" -boot order=d \
+            -vga std -display none -monitor "unix:$MONITOR,server,nowait" \
+            -daemonize -pidfile "$PIDFILE" -no-reboot
+          cleanup() {
+            if [[ -S "$MONITOR" ]]; then printf 'quit\\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
+          }
+          trap cleanup EXIT
+          sleep 35
+          printf 'screendump %s\\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          test -s "$SCREEN"
+          tesseract "$SCREEN" stdout 2>/dev/null | tee "$OCR" || true
+          echo "Original ISO boot probe captured; OCR is diagnostic and does not mark Windows boot successful."
       - name: Inject Photoshop auto-launch into Win7PE x64
         shell: bash
         run: |
@@ -217,6 +240,8 @@ jobs:
           name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/eltorito-report.txt
+            ${{ runner.temp }}/original-iso-screen.ppm
+            ${{ runner.temp }}/original-iso-screen-ocr.txt
             ${{ runner.temp }}/patched-eltorito-report.txt
             ${{ runner.temp }}/rebuilt-boot-files.txt
             ${{ runner.temp }}/boot-wim-info.txt
