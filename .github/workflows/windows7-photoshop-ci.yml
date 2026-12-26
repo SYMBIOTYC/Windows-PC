@@ -35,7 +35,7 @@ jobs:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils
+          sudo apt-get install -y qemu-system-x86 qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr
       - name: Download Windows and prepare Photoshop media
         if: inputs.mode == 'build'
         env:
@@ -140,13 +140,27 @@ jobs:
           echo "QEMU accelerator: $ACCEL" | tee -a "$GITHUB_STEP_SUMMARY"
           SERIAL_LOG="$RUNNER_TEMP/tiny10-serial.log"
           QEMU_DEBUG_LOG="$RUNNER_TEMP/qemu-debug.log"
+          SCREEN="$RUNNER_TEMP/tiny10-guest-screen.ppm"
+          OCR="$RUNNER_TEMP/tiny10-guest-screen-ocr.txt"
           MONITOR="$RUNNER_TEMP/qemu-monitor.sock"
           PIDFILE="$RUNNER_TEMP/qemu.pid"
           : > "$SERIAL_LOG"; : > "$QEMU_DEBUG_LOG"
+          monitor_command() { printf "%s\\n" "$1" | socat -T 5 - UNIX-CONNECT:"$MONITOR"; }
+          capture_guest_screen() {
+            if [[ -S "$MONITOR" ]]; then
+              monitor_command "info status" || true
+              monitor_command "screendump $SCREEN" || true
+              if [[ -s "$SCREEN" ]]; then
+                tesseract "$SCREEN" "$RUNNER_TEMP/tiny10-guest-screen" 2>/dev/null || true
+                [[ -f "$OCR" ]] && { echo "::group::Guest display OCR"; cat "$OCR"; echo "::endgroup::"; }
+              fi
+            fi
+          }
           diagnostic_dump() {
             echo "::group::VM serial console"; tail -n 160 "$SERIAL_LOG" 2>/dev/null || true; echo "::endgroup::"
             echo "::group::QEMU guest-error log"; tail -n 160 "$QEMU_DEBUG_LOG" 2>/dev/null || true; echo "::endgroup::"
-            if [[ -S "$MONITOR" ]]; then printf "info status\\ninfo block\\n" | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true; fi
+            if [[ -S "$MONITOR" ]]; then monitor_command "info status" || true; monitor_command "info block" || true; fi
+            capture_guest_screen
           }
           cleanup_vm() {
             if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
@@ -177,6 +191,7 @@ jobs:
             if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "QEMU exited at ${elapsed}s" >&2; diagnostic_dump; exit 1; fi
             echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
             echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
+            if (( elapsed % 60 == 0 )); then capture_guest_screen; fi
             sleep 30
           done
           echo "VM runtime window completed."
@@ -226,5 +241,7 @@ jobs:
           path: |
             ${{ runner.temp }}/tiny10-serial.log
             ${{ runner.temp }}/qemu-debug.log
+            ${{ runner.temp }}/tiny10-guest-screen.ppm
+            ${{ runner.temp }}/tiny10-guest-screen-ocr.txt
           if-no-files-found: warn
           retention-days: 2
