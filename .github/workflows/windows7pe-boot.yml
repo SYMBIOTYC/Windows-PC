@@ -80,7 +80,7 @@ jobs:
           echo PHOTOSHOP_CS6_NOT_FOUND
           :photoshop_done
           CMD
-          test -s "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd"
+          test -s "$SYSTEM32_DIR/startnet.cmd" || { echo "startnet.cmd was not created in $SYSTEM32_DIR"; ls -la "$SYSTEM32_DIR"; exit 1; }
           wimlib-imagex unmount "$RUNNER_TEMP/wim-mount" --commit
           BOOT_REL="${BOOT_WIM#"$RUNNER_TEMP/pe-work/iso"}"
           test -n "$BOOT_REL" || { echo "Could not derive boot.wim ISO path"; exit 1; }
