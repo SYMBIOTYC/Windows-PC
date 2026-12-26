@@ -43,7 +43,7 @@ jobs:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
+          sudo apt-get install -y qemu-utils genisoimage xorriso curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
           docker version
           docker info
           sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
@@ -127,7 +127,13 @@ jobs:
           XML
           sed -i "s/__WIN_PASS__/$WIN_PASS/g" "$RUNNER_TEMP/answer/autounattend.xml"
           xmllint --noout "$RUNNER_TEMP/answer/autounattend.xml"
-          genisoimage -quiet -o "$RUNNER_TEMP/answer.iso" -V ANSWER "$RUNNER_TEMP/answer"
+          # Embed the answer file into the Windows ISO: a separate DVD was not detected by Setup.
+          xorriso -abort_on FAILURE -indev "$RUNNER_TEMP/tiny10.iso" -outdev "$RUNNER_TEMP/tiny10-unattended.iso" \\
+            -map "$RUNNER_TEMP/answer/autounattend.xml" /autounattend.xml -boot_image any replay
+          xorriso -osirrox on -indev "$RUNNER_TEMP/tiny10-unattended.iso" \\
+            -extract /autounattend.xml "$RUNNER_TEMP/autounattend-iso-check.xml"
+          cmp "$RUNNER_TEMP/answer/autounattend.xml" "$RUNNER_TEMP/autounattend-iso-check.xml"
+          mv "$RUNNER_TEMP/tiny10-unattended.iso" "$RUNNER_TEMP/tiny10.iso"
           qemu-img create -f qcow2 "$RUNNER_TEMP/tiny10.qcow2" 40G
       - name: Restore encrypted VM image
         if: inputs.mode == 'restore'
@@ -207,8 +213,7 @@ jobs:
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
             echo "Photoshop archive SHA-256: $PHOTOSHOP_ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
             QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
-              -drive "file=$RUNNER_TEMP/answer.iso,media=cdrom,readonly=on"
-              -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=c,once=d)
+              -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d,once=c)
           else QEMU_ARGS+=(-boot order=c); fi
           echo "Starting Windows QEMU guest inside Docker..."
           DOCKER_ARGS=(--detach --name windows-tiny10-vm --network host --volume "$RUNNER_TEMP:$RUNNER_TEMP")
@@ -277,7 +282,14 @@ jobs:
             if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "Dockerized QEMU exited at ${elapsed}s" >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
             echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
             echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
-            if (( elapsed % 60 == 0 )); then capture_guest_screen; fi
+            if (( elapsed % 60 == 0 )); then
+              capture_guest_screen
+              if (( elapsed >= 180 )) && grep -Eqi 'Language to install|Time and currency format|Keyboard or input method' "$OCR"; then
+                echo "Windows Setup is still waiting at the interactive language page; unattended answer file was not applied." >&2
+                diagnostic_dump
+                exit 1
+              fi
+            fi
             sleep 30
           done
           echo "VM runtime window completed."
