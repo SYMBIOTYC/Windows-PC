@@ -24,8 +24,10 @@ jobs:
         run: |
           set -euo pipefail
           gh release download windows7pe-50mb --repo "$GITHUB_REPOSITORY" --pattern 'Windows7PESuper.Lite50MB.iso' --dir "$RUNNER_TEMP"
+          DOWNLOADED_ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
+          test "$(stat -c %s "$DOWNLOADED_ISO")" -eq 52510720
           ISO="$RUNNER_TEMP/win7pe-photoshop.iso"
-          test "$(stat -c %s "$ISO")" -eq 52510720
+          cp "$DOWNLOADED_ISO" "$ISO"
           echo "cc8117851626cd4ff61dd605953fc336f71ba0abcb798b4477f2f98890612a98  $ISO" | sha256sum --check -
           file "$ISO"
       - name: Prepare Photoshop CS6 launch media for WinPE
