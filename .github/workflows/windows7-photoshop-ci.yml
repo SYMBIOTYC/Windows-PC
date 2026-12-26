@@ -38,6 +38,8 @@ jobs:
       RUN_MINUTES: ${{ inputs.run_minutes || '30' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
       - name: Install VM and image tools
         run: |
           sudo apt-get update
