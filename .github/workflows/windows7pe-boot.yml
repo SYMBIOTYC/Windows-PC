@@ -23,8 +23,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download windows7pe-50mb --repo "$GITHUB_REPOSITORY" --pattern 'Windows7PESuper Lite50MB.iso' --dir "$RUNNER_TEMP"
-          ISO="$RUNNER_TEMP/Windows7PESuper Lite50MB.iso"
+          gh release download windows7pe-50mb --repo "$GITHUB_REPOSITORY" --pattern 'Windows7PESuper.Lite50MB.iso' --dir "$RUNNER_TEMP"
+          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
           test "$(stat -c %s "$ISO")" -eq 52510720
           echo "cc8117851626cd4ff61dd605953fc336f71ba0abcb798b4477f2f98890612a98  $ISO" | sha256sum --check -
           file "$ISO"
@@ -35,7 +35,7 @@ jobs:
           SECONDS_TO_RUN="${{ inputs.boot_seconds }}"
           [[ "$SECONDS_TO_RUN" =~ ^[0-9]+$ ]] || exit 2
           (( SECONDS_TO_RUN > 0 && SECONDS_TO_RUN <= 180 )) || exit 2
-          ISO="$RUNNER_TEMP/Windows7PESuper Lite50MB.iso"
+          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
           SERIAL="$RUNNER_TEMP/win7pe-serial.log"
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
