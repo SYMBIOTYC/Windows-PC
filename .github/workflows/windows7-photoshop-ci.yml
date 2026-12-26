@@ -77,7 +77,7 @@ jobs:
           Start-Sleep -Seconds 45
           if (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_RUNNING' } else { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_NOT_RUNNING' }
           PS
-          genisoimage -quiet -J -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/media/software"
+          genisoimage -quiet -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/media/software"
           echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/windows7.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
           echo "PHOTOSHOP_ZIP_SHA256=$(sha256sum "$RUNNER_TEMP/photoshop-cs6-portable.zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Create unattended Windows setup media
