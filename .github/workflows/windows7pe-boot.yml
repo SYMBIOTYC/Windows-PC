@@ -86,8 +86,21 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
           wimlib-imagex unmount "$MOUNT" --commit
-          xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any keep -update "$BOOT_WIM" "$BOOT_REL" -commit
-          echo "Patched boot WIM and rebuilt bootable Win7PE ISO."
+          BIOS_BOOT="$(find "$TREE" -type f -iname etfsboot.com -print -quit)"
+          UEFI_BOOT="$(find "$TREE" -type f -iname efisys.bin -print -quit)"
+          BOOTMGR="$(find "$TREE" -maxdepth 1 -type f -iname bootmgr -print -quit)"
+          test -s "$BIOS_BOOT" || { echo "etfsboot.com missing"; find "$TREE" -maxdepth 3 -type f | head -100; exit 1; }
+          test -s "$UEFI_BOOT" || { echo "efisys.bin missing"; exit 1; }
+          test -s "$BOOTMGR" || { echo "Root BOOTMGR missing after extraction"; find "$TREE" -maxdepth 2 -type f | head -100; exit 1; }
+          BIOS_REL="${BIOS_BOOT#"$TREE"/}"
+          UEFI_REL="${UEFI_BOOT#"$TREE"/}"
+          echo "Rebuilding ISO with BIOS=$BIOS_REL and UEFI=$UEFI_REL"
+          genisoimage -quiet -iso-level 3 -udf -J -joliet-long -R -V Win7PE \
+            -b "$BIOS_REL" -c boot.cat -no-emul-boot -boot-load-size 8 -boot-info-table \
+            -eltorito-alt-boot -e "$UEFI_REL" -no-emul-boot \
+            -o "$RUNNER_TEMP/win7pe-photoshop.iso" "$TREE"
+          xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
+          echo "Patched boot WIM and rebuilt BIOS/UEFI bootable Win7PE ISO."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -194,6 +207,7 @@ jobs:
           name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/eltorito-report.txt
+            ${{ runner.temp }}/patched-eltorito-report.txt
             ${{ runner.temp }}/boot-wim-info.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
