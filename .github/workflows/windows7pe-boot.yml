@@ -106,7 +106,6 @@ jobs:
           echo "Rebuilding ISO with BIOS=$BIOS_REL and UEFI=$UEFI_REL"
           xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" \
             -boot_image any replay \
-            -map "$BOOTMGR" /bootmgr \
             -map "$BOOT_WIM" "$BOOT_REL" \
             -commit
           echo "=== Verify required Windows boot files in rebuilt ISO ==="
