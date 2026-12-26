@@ -166,6 +166,7 @@ jobs:
             capture_guest_screen
           }
           cleanup_vm() {
+            if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
             if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
               printf '%s\n' 'system_powerdown' | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true
               for _ in $(seq 1 90); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 1; done
@@ -176,7 +177,7 @@ jobs:
           trap cleanup_vm EXIT
           QEMU_ARGS=(-name windows10-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
-            -vga std -display none -vnc 127.0.0.1:5900 -serial "file:$SERIAL_LOG"
+            -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
             -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
             -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$PIDFILE")
           if [[ "$VM_MODE" == "build" ]]; then
