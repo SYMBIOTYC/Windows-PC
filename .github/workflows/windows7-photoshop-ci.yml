@@ -222,7 +222,10 @@ jobs:
           # A 401 is the expected healthy response: nginx must reject anonymous access.
           AUTH_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6081/)"
           [[ "$AUTH_STATUS" == "401" ]] || { echo "Authenticated noVNC proxy health check failed (HTTP $AUTH_STATUS)"; exit 1; }
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          CLOUDFLARED_VERSION=2026.12.2
+          CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64"
+          curl --fail --show-error --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/cloudflared" "$CLOUDFLARED_URL"
+          test "$(file -b "$RUNNER_TEMP/cloudflared" | cut -d' ' -f1)" = ELF
           chmod +x "$RUNNER_TEMP/cloudflared"
           "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:6081 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
           TUNNEL_PID=$!
