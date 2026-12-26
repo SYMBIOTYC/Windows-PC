@@ -115,7 +115,7 @@ jobs:
                 ' ') key=spc ;;
                 '/') key=slash ;;
                 ':') key=shift-semicolon ;;
-                '\\') key=backslash ;;
+                \\) key=backslash ;;
                 '.') key=dot ;;
                 *) echo "Unsupported key character: $ch"; return 2 ;;
               esac
