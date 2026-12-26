@@ -56,10 +56,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/memdisk-boot/isolinux"
           ISOLINUX_BIN="$(find /usr/lib -iname isolinux.bin -print -quit)"
           MEMDISK_BIN="$(find /usr/lib -iname memdisk -print -quit)"
+          LDLINUX_C32="$(find /usr/lib -iname ldlinux.c32 -print -quit)"
           test -s "$ISOLINUX_BIN" || { echo "isolinux.bin not found"; exit 1; }
           test -s "$MEMDISK_BIN" || { echo "Syslinux memdisk not found"; exit 1; }
+          test -s "$LDLINUX_C32" || { echo "ldlinux.c32 module not found"; exit 1; }
           cp "$ISOLINUX_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.bin"
           cp "$MEMDISK_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/memdisk"
+          cp "$LDLINUX_C32" "$RUNNER_TEMP/memdisk-boot/isolinux/ldlinux.c32"
+          cp "$LDLINUX_C32" "$RUNNER_TEMP/memdisk-boot/ldlinux.c32"
           cp "$RUNNER_TEMP/Win7PE_x64.iso" "$RUNNER_TEMP/memdisk-boot/Win7PE_x64.iso"
           cat > "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.cfg" <<'CFG'
           DEFAULT win7pe
