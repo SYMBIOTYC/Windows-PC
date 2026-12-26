@@ -162,14 +162,8 @@ jobs:
           exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
-          cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
-          @echo off
-          echo WINPE_START_CMD_RUNNING
-          call "%SystemRoot%\System32\startnet.cmd"
-          echo WINPE_STARTNET_RETURNED
-          exit /b 0
-          CMD
-          test -s "$SYSTEM32_DIR/start.cmd"
+          rm -f "$SYSTEM32_DIR/start.cmd" "$SYSTEM32_DIR/winpeshl.ini"
+          echo "Removed custom winpeshl/start.cmd so WinPE executes the patched startnet.cmd by default."
           echo "Restored original Win7PE startup chain: winpeshl.ini -> hide.exe start.cmd -> startnet.cmd."
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
