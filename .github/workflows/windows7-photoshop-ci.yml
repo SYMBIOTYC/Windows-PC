@@ -149,7 +149,7 @@ jobs:
           gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/tiny10.qcow2" --decrypt "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Run Tiny10 (Windows 10) VM
-        timeout-minutes: 310
+        timeout-minutes: 5
         shell: bash
         run: |
           set -euo pipefail
