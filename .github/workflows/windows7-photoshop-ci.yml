@@ -136,28 +136,52 @@ jobs:
           ACCEL=tcg
           if [[ -r /dev/kvm && -w /dev/kvm ]] && grep -qm1 -E 'vmx|svm' /proc/cpuinfo; then ACCEL=kvm; fi
           echo "QEMU accelerator: $ACCEL" | tee -a "$GITHUB_STEP_SUMMARY"
+          SERIAL_LOG="$RUNNER_TEMP/windows7-serial.log"
+          QEMU_DEBUG_LOG="$RUNNER_TEMP/qemu-debug.log"
+          MONITOR="$RUNNER_TEMP/qemu-monitor.sock"
+          PIDFILE="$RUNNER_TEMP/qemu.pid"
+          : > "$SERIAL_LOG"; : > "$QEMU_DEBUG_LOG"
+          diagnostic_dump() {
+            echo "::group::VM serial console"; tail -n 160 "$SERIAL_LOG" 2>/dev/null || true; echo "::endgroup::"
+            echo "::group::QEMU guest-error log"; tail -n 160 "$QEMU_DEBUG_LOG" 2>/dev/null || true; echo "::endgroup::"
+            if [[ -S "$MONITOR" ]]; then printf "info status\\ninfo block\\n" | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true; fi
+          }
+          cleanup_vm() {
+            if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+              printf "system_powerdown\\n" | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true
+              for _ in $(seq 1 90); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 1; done
+              kill "$(cat "$PIDFILE")" 2>/dev/null || true
+            fi
+            diagnostic_dump
+          }
+          trap cleanup_vm EXIT
+          QEMU_ARGS=(-name windows7-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192
+            -drive "file=$RUNNER_TEMP/windows7.qcow2,format=qcow2,if=ide"
+            -vga std -display none -serial "file:$SERIAL_LOG"
+            -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
+            -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$PIDFILE")
           if [[ "$VM_MODE" == "build" ]]; then
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
             echo "Photoshop archive SHA-256: $PHOTOSHOP_ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
-            qemu-system-x86_64 -name windows7-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192               -drive file="$RUNNER_TEMP/windows7.qcow2",format=qcow2,if=ide               -drive file="$RUNNER_TEMP/windows7.iso",media=cdrom,readonly=on               -drive file="$RUNNER_TEMP/answer.iso",media=cdrom,readonly=on               -drive file="$RUNNER_TEMP/software.iso",media=cdrom,readonly=on               -boot order=c,once=d -vga std -display none -serial file:"$RUNNER_TEMP/windows7-serial.log"               -monitor unix:"$RUNNER_TEMP/qemu-monitor.sock",server,nowait               -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$RUNNER_TEMP/qemu.pid"
-          else
-            qemu-system-x86_64 -name windows7-photoshop -machine pc,accel="$ACCEL" -cpu qemu64 -smp 4 -m 8192               -drive file="$RUNNER_TEMP/windows7.qcow2",format=qcow2,if=ide               -boot order=c -vga std -display none -serial file:"$RUNNER_TEMP/windows7-serial.log"               -monitor unix:"$RUNNER_TEMP/qemu-monitor.sock",server,nowait               -netdev user,id=n1 -device e1000,netdev=n1 -daemonize -pidfile "$RUNNER_TEMP/qemu.pid"
-          fi
-          echo "VM started; allowed runtime: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
-          for i in $(seq 1 "$((RUN_MINUTES * 60))"); do
-            if ! kill -0 "$(cat "$RUNNER_TEMP/qemu.pid")" 2>/dev/null; then break; fi
-            sleep 1
+            QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/windows7.iso,media=cdrom,readonly=on"
+              -drive "file=$RUNNER_TEMP/answer.iso,media=cdrom,readonly=on"
+              -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=c,once=d)
+          else QEMU_ARGS+=(-boot order=c); fi
+          echo "Starting QEMU with serial, guest-error and CPU-reset logging..."
+          qemu-system-x86_64 "${QEMU_ARGS[@]}"
+          echo "VM started; runtime limit: $RUN_MINUTES minutes."
+          echo "VM started; runtime limit: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
+          for ((elapsed=0; elapsed<RUN_MINUTES*60; elapsed+=30)); do
+            if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "QEMU exited at ${elapsed}s" >&2; diagnostic_dump; exit 1; fi
+            echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
+            echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
+            sleep 30
           done
-          if kill -0 "$(cat "$RUNNER_TEMP/qemu.pid")" 2>/dev/null; then
-            printf 'system_powerdown\n' | socat -T 3 - UNIX-CONNECT:"$RUNNER_TEMP/qemu-monitor.sock" || true
-            for i in $(seq 1 300); do
-              if ! kill -0 "$(cat "$RUNNER_TEMP/qemu.pid")" 2>/dev/null; then break; fi
-              sleep 1
-            done
-          fi
-          if kill -0 "$(cat "$RUNNER_TEMP/qemu.pid")" 2>/dev/null; then kill "$(cat "$RUNNER_TEMP/qemu.pid")" || true; fi
+          echo "VM runtime window completed."
+          diagnostic_dump
+          trap - EXIT
+          cleanup_vm
           qemu-img check "$RUNNER_TEMP/windows7.qcow2"
-          tail -n 100 "$RUNNER_TEMP/windows7-serial.log" || true
       - name: Verify Windows and Photoshop files inside VM
         if: inputs.mode == 'build'
         run: |
@@ -199,5 +223,6 @@ jobs:
           name: windows7-photoshop-diagnostics-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/windows7-serial.log
+            ${{ runner.temp }}/qemu-debug.log
           if-no-files-found: warn
           retention-days: 2
