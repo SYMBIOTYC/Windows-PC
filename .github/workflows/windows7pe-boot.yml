@@ -64,14 +64,14 @@ jobs:
           cp "$MEMDISK_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/memdisk"
           cp "$LDLINUX_C32" "$RUNNER_TEMP/memdisk-boot/isolinux/ldlinux.c32"
           cp "$LDLINUX_C32" "$RUNNER_TEMP/memdisk-boot/ldlinux.c32"
-          cp "$RUNNER_TEMP/Win7PE_x64.iso" "$RUNNER_TEMP/memdisk-boot/Win7PE_x64.iso"
+          cp "$RUNNER_TEMP/Win7PE_x64.iso" "$RUNNER_TEMP/memdisk-boot/WIN7PE.ISO"
           cat > "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.cfg" <<'CFG'
           DEFAULT win7pe
           PROMPT 0
           TIMEOUT 10
           LABEL win7pe
             KERNEL /isolinux/memdisk
-            INITRD /Win7PE_x64.iso
+            INITRD /WIN7PE.ISO
             APPEND iso raw
           CFG
           genisoimage -quiet -o "$RUNNER_TEMP/win7pe-memdisk.iso" -b isolinux/isolinux.bin -c isolinux/boot.cat -no-emul-boot -boot-load-size 4 -boot-info-table -V WIN7PEBOOT "$RUNNER_TEMP/memdisk-boot"
