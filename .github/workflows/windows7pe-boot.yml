@@ -204,30 +204,50 @@ jobs:
           #include <windows.h>
           #include <tlhelp32.h>
           #include <stdio.h>
-          int main(void) {
-              Sleep(90000);
-              HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-              if (snapshot == INVALID_HANDLE_VALUE) {
-                  printf("PROCESS_SCAN_ERROR=%lu\n", (unsigned long)GetLastError());
-                  return 2;
-              }
-              PROCESSENTRY32W entry;
-              ZeroMemory(&entry, sizeof(entry));
-              entry.dwSize = sizeof(entry);
-              int found = 0;
-              if (Process32FirstW(snapshot, &entry)) {
-                  do {
-                      if (lstrcmpiW(entry.szExeFile, L"Photoshop.exe") == 0) {
-                          printf("PHOTOSHOP_PROCESS_FOUND pid=%lu\n", (unsigned long)entry.th32ProcessID);
-                          found = 1;
+          static void report(FILE *log, const char *message) {
+              puts(message);
+              fflush(stdout);
+              if (log) { fprintf(log, "%s\n", message); fflush(log); }
+          }
+          int main(int argc, char **argv) {
+              FILE *log = argc > 1 ? fopen(argv[1], "w") : NULL;
+              DWORD started = GetTickCount();
+              do {
+                  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                  if (snapshot != INVALID_HANDLE_VALUE) {
+                      PROCESSENTRY32W entry;
+                      ZeroMemory(&entry, sizeof(entry));
+                      entry.dwSize = sizeof(entry);
+                      if (Process32FirstW(snapshot, &entry)) {
+                          do {
+                              if (lstrcmpiW(entry.szExeFile, L"Photoshop.exe") == 0) {
+                                  char message[128];
+                                  sprintf(message, "PHOTOSHOP_PROCESS_FOUND pid=%lu", (unsigned long)entry.th32ProcessID);
+                                  report(log, message);
+                                  report(log, "PROCESS_SCAN_EXIT=0");
+                                  CloseHandle(snapshot);
+                                  if (log) fclose(log);
+                                  return 0;
+                              }
+                          } while (Process32NextW(snapshot, &entry));
+                      } else {
+                          char message[128];
+                          sprintf(message, "PROCESS_ENUMERATION_ERROR=%lu", (unsigned long)GetLastError());
+                          report(log, message);
                       }
-                  } while (Process32NextW(snapshot, &entry));
-              } else {
-                  printf("PROCESS_ENUMERATION_ERROR=%lu\n", (unsigned long)GetLastError());
-              }
-              CloseHandle(snapshot);
-              if (!found) printf("PHOTOSHOP_PROCESS_NOT_FOUND\n");
-              return found ? 0 : 1;
+                      CloseHandle(snapshot);
+                  } else {
+                      char message[128];
+                      sprintf(message, "PROCESS_SCAN_SNAPSHOT_ERROR=%lu", (unsigned long)GetLastError());
+                      report(log, message);
+                  }
+                  report(log, "PROCESS_SCAN_WAITING");
+                  Sleep(2000);
+              } while ((DWORD)(GetTickCount() - started) < 120000);
+              report(log, "PHOTOSHOP_PROCESS_NOT_FOUND");
+              report(log, "PROCESS_SCAN_EXIT=1");
+              if (log) fclose(log);
+              return 1;
           }
           C
           x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -static -static-libgcc -o "$RUNNER_TEMP/software/procscan.exe" "$RUNNER_TEMP/software/procscan.c"
@@ -242,15 +262,20 @@ jobs:
             echo PHOTOSHOP_CS6_NOT_FOUND>"%PROOF_DRIVE%\photoshop-process-proof.txt"
             exit /b 2
           )
+          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP
+          echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          start "" /b "%~dp0procscan.exe" "%PROOF_DRIVE%\procscan-output.txt"
+          if errorlevel 1 (
+            echo PROCESS_SCANNER_START_FAILED
+            echo PROCESS_SCANNER_START_FAILED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+            exit /b 4
+          )
           start "" "%PS_EXE%"
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          echo PROCESS_SCAN_STARTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          "%~dp0procscan.exe" > "%PROOF_DRIVE%\procscan-output.txt" 2>&1
-          set "SCAN_EXIT=%ERRORLEVEL%"
-          echo PROCESS_SCAN_EXIT=%SCAN_EXIT%>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          type "%PROOF_DRIVE%\procscan-output.txt"
-          exit /b %SCAN_EXIT%
+          exit /b 0
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           truncate -s 64M "$RUNNER_TEMP/proof.img"
@@ -267,6 +292,7 @@ jobs:
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
           PROCESS_SCREEN="$RUNNER_TEMP/win7pe-process-screen.ppm"
           APP_SCREEN="$RUNNER_TEMP/win7pe-photoshop-screen.ppm"
+          UI_SCREEN="$RUNNER_TEMP/win7pe-photoshop-ui.ppm"
           qemu-system-x86_64 \
             -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
@@ -317,9 +343,49 @@ jobs:
           PY
 
           sleep 5
-          printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
-          test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
+          python3 - "$MONITOR" screendump "$APP_SCREEN" <<'PY'
+          import json, socket, sys
+          path, target = sys.argv[1:3]
+          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(path)
+          f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
+          while b'"return"' not in f.readline(): pass
+          f.write((json.dumps({"execute":"screendump","arguments":{"filename":target}})+"\r\n").encode())
+          while b'"return"' not in f.readline(): pass
+          s.close()
+          PY
+          test -s "$APP_SCREEN" || { echo "WinPE console screenshot missing"; exit 1; }
           tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
+          python3 - "$MONITOR" sendkey alt-tab <<'PY'
+          import json, socket, sys
+          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(sys.argv[1])
+          f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
+          while b'"return"' not in f.readline(): pass
+          f.write((json.dumps({"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"alt"},{"type":"qcode","data":"tab"}]}})+"\r\n").encode())
+          while b'"return"' not in f.readline(): pass
+          f.write((json.dumps({"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"ret"}]}})+"\r\n").encode())
+          while b'"return"' not in f.readline(): pass
+          s.close()
+          PY
+          sleep 5
+          python3 - "$MONITOR" screendump "$UI_SCREEN" <<'PY'
+          import json, socket, sys
+          path, target = sys.argv[1:3]
+          s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(path)
+          f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
+          while b'"return"' not in f.readline(): pass
+          f.write((json.dumps({"execute":"screendump","arguments":{"filename":target}})+"\r\n").encode())
+          while b'"return"' not in f.readline(): pass
+          s.close()
+          PY
+          test -s "$UI_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
+          tesseract "$UI_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-ui-ocr.txt" || true
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt"
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt"
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt"
+          grep -q 'WINPE_STARTNET_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "WinPE startnet did not write its proof marker."; exit 1; }
+          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Photoshop launch was not confirmed by the guest."; exit 1; }
+          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not found by the guest scanner."; cat "$RUNNER_TEMP/procscan-output.txt"; exit 1; }
+          grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/procscan-output.txt" || { echo "Guest process scanner did not return success."; cat "$RUNNER_TEMP/procscan-output.txt"; exit 1; }
           python3 - "$APP_SCREEN" "$RUNNER_TEMP/console-crop.png" <<'PY'
                     import sys
                     from PIL import Image, ImageOps, ImageEnhance
