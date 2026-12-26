@@ -104,15 +104,17 @@ jobs:
           UEFI_REL="${UEFI_BOOT#"$TREE"/}"
           chmod u+rw "$BIOS_BOOT" "$UEFI_BOOT"
           echo "Rebuilding ISO with BIOS=$BIOS_REL and UEFI=$UEFI_REL"
-          xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" \
-            -boot_image any replay \
-            -map "$BOOT_WIM" "$BOOT_REL" \
-            -commit
+          xorriso -as mkisofs -iso-level 3 -udf -J -joliet-long -R -V Win7PE \
+            -b "$BIOS_REL" -c boot.cat -no-emul-boot -boot-load-size 8 -boot-info-table \
+            -eltorito-alt-boot -e "$UEFI_REL" -no-emul-boot \
+            -o "$RUNNER_TEMP/win7pe-photoshop.iso" "$TREE"
           echo "=== Verify required Windows boot files in rebuilt ISO ==="
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -ls / 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
           grep -Eqi 'BOOTMGR' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from rebuilt ISO root"; exit 1; }
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
-          echo "Patched boot WIM and explicitly restored the root BOOTMGR entry."
+          grep -Eqi 'BIOS.*boot|BIOS' "$RUNNER_TEMP/patched-eltorito-report.txt" || { echo "BIOS El Torito entry missing"; exit 1; }
+          grep -Eqi 'UEFI|UEFI' "$RUNNER_TEMP/patched-eltorito-report.txt" || { echo "UEFI El Torito entry missing"; exit 1; }
+          echo "Rebuilt ISO with explicit BIOS/UEFI El Torito boot entries and patched boot WIM."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
