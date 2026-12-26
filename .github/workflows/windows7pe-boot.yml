@@ -127,6 +127,14 @@ jobs:
           pause
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
+          WINPESHL="$SYSTEM32_DIR/winpeshl.ini"
+          test -s "$WINPESHL" || { echo "winpeshl.ini missing; cannot preserve this Win7PE shell startup chain"; exit 1; }
+          if ! grep -qi 'startnet\.cmd' "$WINPESHL"; then
+            awk 'BEGIN { inserted=0 } { print; if (!inserted && tolower($0) ~ /^mountpemedia\.exe/) { print "\"hide /NOCONSOLE /SILENT /WAIT startnet.cmd\""; inserted=1 } } END { if (!inserted) exit 2 }' "$WINPESHL" > "$WINPESHL.tmp"
+            mv "$WINPESHL.tmp" "$WINPESHL"
+          fi
+          grep -qi 'startnet\.cmd' "$WINPESHL"
+          echo "Injected startnet.cmd into WinPE winpeshl LaunchApps after MountPEmedia.exe."
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
