@@ -17,7 +17,7 @@ jobs:
       - name: Install QEMU and diagnostics
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64
+          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 isolinux syslinux-common
       - name: Cache Windows 7 PE x64 ISO
         uses: actions/cache@v4
         with:
@@ -50,6 +50,29 @@ jobs:
           echo "$EXPECTED  $ISO" | sha1sum --check -
           file "$ISO"
           echo "Verified x64 Win7PE ISO (577,822,720 bytes)."
+      - name: Build MEMDISK boot wrapper for Win7PE x64
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/memdisk-boot/isolinux"
+          ISOLINUX_BIN="$(find /usr/lib -iname isolinux.bin -print -quit)"
+          MEMDISK_BIN="$(find /usr/lib -iname memdisk -print -quit)"
+          test -s "$ISOLINUX_BIN" || { echo "isolinux.bin not found"; exit 1; }
+          test -s "$MEMDISK_BIN" || { echo "Syslinux memdisk not found"; exit 1; }
+          cp "$ISOLINUX_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.bin"
+          cp "$MEMDISK_BIN" "$RUNNER_TEMP/memdisk-boot/isolinux/memdisk"
+          cp "$RUNNER_TEMP/Win7PE_x64.iso" "$RUNNER_TEMP/memdisk-boot/Win7PE_x64.iso"
+          cat > "$RUNNER_TEMP/memdisk-boot/isolinux/isolinux.cfg" <<'CFG'
+          DEFAULT win7pe
+          PROMPT 0
+          TIMEOUT 10
+          LABEL win7pe
+            KERNEL /isolinux/memdisk
+            INITRD /Win7PE_x64.iso
+            APPEND iso raw
+          CFG
+          genisoimage -quiet -o "$RUNNER_TEMP/win7pe-memdisk.iso" -b isolinux/isolinux.bin -c isolinux/boot.cat -no-emul-boot -boot-load-size 4 -boot-info-table -V WIN7PEBOOT "$RUNNER_TEMP/memdisk-boot"
+          ls -lh "$RUNNER_TEMP/win7pe-memdisk.iso"
+          echo "MEMDISK wrapper built; inner Win7PE x64 ISO is loaded as a virtual CD."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -128,7 +151,7 @@ jobs:
           qemu-system-x86_64 \
             -name win7pe-original-photoshop \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
-            -drive "file=$ISO,media=cdrom,readonly=on" \
+            -drive "file=$RUNNER_TEMP/win7pe-memdisk.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
             -vga std -display none \
             -monitor "unix:$MONITOR,server,nowait" \
