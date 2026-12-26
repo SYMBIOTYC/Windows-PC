@@ -86,7 +86,7 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
           wimlib-imagex unmount "$MOUNT" --commit
-          xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
+          xorriso -indev "$ISO" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any keep -update "$BOOT_WIM" "$BOOT_REL" -commit
           echo "Patched boot WIM and rebuilt bootable Win7PE ISO."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
