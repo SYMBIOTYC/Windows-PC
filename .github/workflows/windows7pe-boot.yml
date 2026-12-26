@@ -112,8 +112,8 @@ jobs:
           test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "WinPE System32 directory not found"; find "$MOUNT/Windows" -maxdepth 2 -type d | head -80; exit 1; }
           cat > "$SYSTEM32_DIR/winpeshl.ini" <<'INI'
           [LaunchApps]
+          %SYSTEMDRIVE%\Windows\System32\cmd.exe, /c %SYSTEMDRIVE%\Windows\System32\startnet.cmd
           MountPEmedia.exe
-          X:\Windows\System32\cmd.exe, /c X:\Windows\System32\start.cmd
           "Shortcuts.exe -f %SystemDrive%\Windows\System32\Win7PE.cfg"
           "PinTool.exe -debug %SystemDrive%\Windows\System32\Win7PE.cfg"
           "X:\Program Files\PEShell\PEShell.exe"
@@ -126,17 +126,20 @@ jobs:
           done < "$RUNNER_TEMP/winpe-startup-files.txt"
           cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
           @echo off
+          echo WINPE_STARTNET_RUNNING
           wpeinit
           set "PROOF_DRIVE="
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
+            echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:
             if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\startnet-proof.txt"
             start "" cmd.exe /k "call %%D:\launch.cmd"
             goto :eof
           )
+          echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
           if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
-          pause
+          exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
@@ -157,7 +160,7 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           test -s "$SYSTEM32_DIR/winpeshl.ini"
-          echo "Configured WinPE LaunchApps to run start.cmd before the PEShell desktop."
+          echo "Configured WinPE to run startnet.cmd first, before mounting the PE media and launching PEShell."
           cat "$SYSTEM32_DIR/winpeshl.ini"
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
