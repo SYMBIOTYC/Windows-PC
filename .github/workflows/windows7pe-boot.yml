@@ -12,24 +12,21 @@ permissions:
 jobs:
   win7pe-boot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - name: Install QEMU and diagnostics
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64
-      - name: Download and verify user-supplied 50MB ISO
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download and verify Windows 7 PE x64 ISO
         run: |
           set -euo pipefail
-          gh release download windows7pe-50mb --repo "$GITHUB_REPOSITORY" --pattern 'Windows7PESuper.Lite50MB.iso' --dir "$RUNNER_TEMP"
-          DOWNLOADED_ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
-          test "$(stat -c %s "$DOWNLOADED_ISO")" -eq 52510720
-          ISO="$RUNNER_TEMP/win7pe-photoshop.iso"
-          cp "$DOWNLOADED_ISO" "$ISO"
-          echo "cc8117851626cd4ff61dd605953fc336f71ba0abcb798b4477f2f98890612a98  $ISO" | sha256sum --check -
+          ISO="$RUNNER_TEMP/Win7PE_x64.iso"
+          curl --fail --location --retry 3 --retry-all-errors --connect-timeout 30 --output "$ISO" "https://ia601903.us.archive.org/12/items/win-7-pe/Win7PE_x64.iso"
+          test "$(stat -c %s "$ISO")" -eq 577822720
+          echo "2542efd11c3b4695ef8d29858bcda826bf7b8281  $ISO" | sha1sum --check -
           file "$ISO"
+          echo "Verified x64 Win7PE ISO (577,822,720 bytes)."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -82,10 +79,15 @@ jobs:
             pause
             exit /b 2
           )
+          echo PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE%
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
+          if exist "%~dp0procscan.exe" (echo PROCESS_SCANNER_FILE_FOUND) else (echo PROCESS_SCANNER_FILE_MISSING)
           start "" "%PS_EXE%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
-          "%~dp0procscan.exe"
+          echo PROCESS_SCAN_STARTED
+          "%~dp0procscan.exe" > X:\procscan-output.txt 2>&1
+          echo PROCESS_SCAN_EXIT=%ERRORLEVEL%
+          type X:\procscan-output.txt
           pause
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
@@ -95,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
+          ISO="$RUNNER_TEMP/Win7PE_x64.iso"
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
           PROCESS_SCREEN="$RUNNER_TEMP/win7pe-process-screen.ppm"
@@ -116,6 +118,10 @@ jobs:
           echo "QEMU process started: $(cat "$PIDFILE")"
           echo "Waiting for original WinPE desktop..."
           sleep 60
+          BASELINE_SCREEN="$RUNNER_TEMP/win7pe-baseline-screen.ppm"
+          printf 'screendump %s\n' "$BASELINE_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
+          test -s "$BASELINE_SCREEN" || { echo "Win7PE x64 baseline screenshot missing"; exit 1; }
+          tesseract "$BASELINE_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-baseline-screen-ocr.txt" || true
           type_text() {
             local text="$1" ch key
             for ((i=0; i<${#text}; i++)); do
@@ -156,6 +162,8 @@ jobs:
         with:
           name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
+            ${{ runner.temp }}/win7pe-baseline-screen.ppm
+            ${{ runner.temp }}/win7pe-baseline-screen-ocr.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
             ${{ runner.temp }}/win7pe-photoshop-screen.ppm
