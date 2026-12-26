@@ -17,7 +17,7 @@ jobs:
       - name: Install QEMU and diagnostics
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip xorriso wimtools fuse3
+          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage xorriso wimtools fuse3
       - name: Download and verify user-supplied 50MB ISO
         env:
           GH_TOKEN: ${{ github.token }}
