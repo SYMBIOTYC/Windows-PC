@@ -55,117 +55,93 @@ jobs:
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or invalid"; exit 1;; esac
-          mkdir -p "$RUNNER_TEMP/pe-work/iso" "$RUNNER_TEMP/software/PhotoshopCS6Portable" "$RUNNER_TEMP/wim-mount"
+          mkdir -p "$RUNNER_TEMP/software/PhotoshopCS6Portable"
           curl --fail --location --retry 3 --output "$RUNNER_TEMP/photoshop.zip" "$PHOTOSHOP_URL"
-          echo "STAGE: validate Photoshop archive"
           unzip -t "$RUNNER_TEMP/photoshop.zip" | tail -n 2
-          echo "STAGE: extract Photoshop archive"
           unzip -q "$RUNNER_TEMP/photoshop.zip" -d "$RUNNER_TEMP/software/PhotoshopCS6Portable"
-          echo "STAGE: verify Photoshop executable"
           EXE="$RUNNER_TEMP/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
           test -s "$EXE" || { echo "Photoshop CS6 x64 executable not found in archive"; find "$RUNNER_TEMP/software" -iname Photoshop.exe -print; exit 1; }
-          echo "STAGE: build SOFTWARE ISO"
-          du -sh "$RUNNER_TEMP/software"
+          cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
+          @echo off
+          set "PS_EXE="
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
+          if not defined PS_EXE (
+            echo PHOTOSHOP_CS6_NOT_FOUND
+            pause
+            exit /b 2
+          )
+          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
+          start "" "%PS_EXE%"
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
+          ping -n 46 127.0.0.1 >nul
+          tasklist /fi "imagename eq Photoshop.exe"
+          pause
+          CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           ls -lh "$RUNNER_TEMP/software.iso"
-          echo "STAGE: extract WinPE ISO"
-          xorriso -osirrox on -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -extract / "$RUNNER_TEMP/pe-work/iso"
-          echo "ISO root contents:"
-          find "$RUNNER_TEMP/pe-work/iso" -maxdepth 4 -type f -printf '%P (%s bytes)\\n' | head -n 120
-          echo "Searching extracted image for boot.wim:"
-          find "$RUNNER_TEMP/pe-work/iso" -type f -iname 'boot.wim' -printf '%p (%s bytes)\\n'
-          BOOT_WIM="$(find "$RUNNER_TEMP/pe-work/iso" -type f -iname 'boot.wim' -print -quit)"
-          test -n "$BOOT_WIM" && test -s "$BOOT_WIM" || { echo "No non-empty boot.wim found in supplied ISO"; exit 1; }
-          echo "STAGE: make extracted boot.wim writable and mount read-write"
-          wimlib-imagex info "$BOOT_WIM"
-          chmod u+rwx "$(dirname "$BOOT_WIM")"
-          chmod u+rw "$BOOT_WIM"
-          test -w "$(dirname "$BOOT_WIM")" && test -w "$BOOT_WIM" || { echo "boot.wim or its parent directory is still not writable"; ls -ld "$(dirname "$BOOT_WIM")"; ls -l "$BOOT_WIM"; exit 1; }
-          wimlib-imagex mountrw "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
-          SYSTEM32_DIR="$(find "$RUNNER_TEMP/wim-mount/Windows" -mindepth 1 -maxdepth 1 -type d -iname system32 -print -quit)"
-          test -n "$SYSTEM32_DIR" && test -d "$SYSTEM32_DIR" || { echo "Mounted WIM has no Windows\System32 directory (case-insensitive lookup)"; find "$RUNNER_TEMP/wim-mount/Windows" -maxdepth 2 -type d | head -n 80; exit 1; }
-          echo "Using WinPE system directory: $SYSTEM32_DIR"
-          cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
-          echo WIN7PE_STARTNET_REACHED
-          wpeinit
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
-            if exist %%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe (
-              echo PHOTOSHOP_CS6_FOUND_ON_%%D
-              start "" "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
-              echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
-              goto :photoshop_done
-            )
-          )
-          echo PHOTOSHOP_CS6_NOT_FOUND
-          :photoshop_done
-          CMD
-          test -s "$SYSTEM32_DIR/startnet.cmd" || { echo "startnet.cmd was not created in $SYSTEM32_DIR"; ls -la "$SYSTEM32_DIR"; exit 1; }
-          wimlib-imagex unmount "$RUNNER_TEMP/wim-mount" --commit
-          BOOT_REL="${BOOT_WIM#"$RUNNER_TEMP/pe-work/iso"}"
-          test -n "$BOOT_REL" || { echo "Could not derive boot.wim ISO path"; exit 1; }
-          echo "Replacing WinPE image at ISO path: $BOOT_REL"
-          rm -f "$RUNNER_TEMP/win7pe-photoshop.iso"
-          xorriso -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" "$BOOT_REL" -commit
-          test -s "$RUNNER_TEMP/win7pe-photoshop.iso"
-          echo "Photoshop CS6 launch media prepared; Windows PE startnet.cmd will search the SOFTWARE CD and request launch." >> "$GITHUB_STEP_SUMMARY"
-      - name: Boot Windows 7 PE in QEMU (3-minute limit)
+          echo "Launch script prepared on SOFTWARE CD; original boot ISO remains unchanged."
+      - name: Boot original Windows PE and launch Photoshop CS6
         shell: bash
         run: |
           set -euo pipefail
-          SECONDS_TO_RUN="${{ inputs.boot_seconds }}"
-          [[ "$SECONDS_TO_RUN" =~ ^[0-9]+$ ]] || exit 2
-          (( SECONDS_TO_RUN > 0 && SECONDS_TO_RUN <= 180 )) || exit 2
-          ISO="$RUNNER_TEMP/win7pe-photoshop.iso"
-          SERIAL="$RUNNER_TEMP/win7pe-serial.log"
+          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
           SCREEN="$RUNNER_TEMP/win7pe-screen.ppm"
-          : > "$SERIAL"
-          ACCEL=tcg
-          if [[ -r /dev/kvm && -w /dev/kvm ]]; then ACCEL=kvm; fi
-          echo "QEMU accelerator: $ACCEL"
           qemu-system-x86_64 \
-            -name win7pe-super-lite-50mb \
-            -machine pc,accel="$ACCEL" -cpu qemu64 -smp 2 -m 4096 \
+            -name win7pe-original-photoshop \
+            -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
             -drive "file=$ISO,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
-            -vga std -display none -serial "file:$SERIAL" \
+            -vga std -display none \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
-            if [[ -S "$MONITOR" ]]; then
-              printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true
-            fi
+            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
           }
           trap cleanup EXIT
           echo "QEMU process started: $(cat "$PIDFILE")"
-          for ((s=0; s<SECONDS_TO_RUN; s+=5)); do
-            kill -0 "$(cat "$PIDFILE")"
-            sleep 5
-          done
-          if [[ -S "$MONITOR" ]]; then
-            MONITOR_REPLY="$(printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 || true)"
-            printf '%s\n' "$MONITOR_REPLY"
-          else
-            echo "QEMU monitor socket was not created"
-          fi
-          test -s "$SCREEN" || { echo "VM remained running but screenshot capture failed"; exit 1; }
+          echo "Waiting for original WinPE desktop..."
+          sleep 60
+          type_text() {
+            local text="$1" ch key
+            for ((i=0; i<${#text}; i++)); do
+              ch="${text:i:1}"
+              case "$ch" in
+                [a-z0-9]) key="$ch" ;;
+                ' ') key=spc ;;
+                '/') key=slash ;;
+                ':') key=shift-semicolon ;;
+                '\\') key=backslash ;;
+                '.') key=dot ;;
+                *) echo "Unsupported key character: $ch"; return 2 ;;
+              esac
+              printf 'sendkey %s\n' "$key"
+              sleep 0.08
+            done
+          }
+          {
+            printf 'sendkey meta_l-r\n'
+            sleep 2
+            type_text "cmd /k e:\\launch.cmd"
+            printf 'sendkey ret\n'
+          } | socat -T 20 - UNIX-CONNECT:"$MONITOR"
+          echo "Launch command sent to WinPE."
+          sleep 100
+          MONITOR_REPLY="$(printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 || true)"
+          printf '%s\n' "$MONITOR_REPLY"
+          test -s "$SCREEN" || { echo "QEMU screenshot capture failed"; exit 1; }
           tesseract "$SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-screen-ocr.txt" || true
-          echo "VM remained running for ${SECONDS_TO_RUN}s; screenshot and OCR are attached as diagnostics."
-          echo "Windows 7 PE boot session completed within the 180-second limit." >> "$GITHUB_STEP_SUMMARY"
-          echo "Photoshop launch requested from the attached SOFTWARE CD; confirm from screen OCR/logs, not assumption." >> "$GITHUB_STEP_SUMMARY"
+          echo "Original ISO boot and Photoshop launch attempt captured; verify tasklist/screen evidence."
       - name: Upload boot proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: win7pe-50mb-boot-proof-${{ github.run_id }}
+          name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/original-eltorito.txt
-            ${{ runner.temp }}/baseline-screen.ppm
-            ${{ runner.temp }}/baseline-screen-ocr.txt
             ${{ runner.temp }}/win7pe-serial.log
             ${{ runner.temp }}/win7pe-screen.ppm
             ${{ runner.temp }}/win7pe-screen-ocr.txt
