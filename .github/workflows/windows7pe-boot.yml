@@ -73,14 +73,33 @@ jobs:
             -name win7pe-original-iso-probe \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 2048 \
             -drive "file=$RUNNER_TEMP/Win7PE_x64.iso,media=cdrom,readonly=on" -boot order=d \
-            -vga std -display none -monitor "unix:$MONITOR,server,nowait" \
+            -vga std -display none -qmp "unix:$MONITOR,server=on,wait=off" \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
             if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
           }
           trap cleanup EXIT
           sleep 35
-          printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          python3 - "$MONITOR" screendump "$SCREEN" <<'PY'
+import json, socket, sys, time
+path, action, target = sys.argv[1:4]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(10)
+s.connect(path)
+f = s.makefile("rwb", buffering=0)
+f.readline()
+f.write(b'{"execute":"qmp_capabilities"}\r\n')
+while True:
+    line = f.readline()
+    if b'"return"' in line: break
+cmd = {"execute":"screendump","arguments":{"filename":target}}
+f.write((json.dumps(cmd)+"\r\n").encode())
+while True:
+    line = f.readline()
+    if b'"return"' in line: break
+    if b'"error"' in line: raise SystemExit(line.decode(errors="replace"))
+s.close()
+PY
           test -s "$SCREEN"
           tesseract "$SCREEN" stdout 2>/dev/null | tee "$OCR" || true
           echo "Original ISO boot probe captured; OCR is diagnostic and does not mark Windows boot successful."
@@ -257,7 +276,7 @@ jobs:
             -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/proof.img,format=raw,if=ide" -boot order=d \
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
-            -monitor "unix:$MONITOR,server,nowait" \
+            -qmp "unix:$MONITOR,server=on,wait=off" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
@@ -267,10 +286,38 @@ jobs:
           echo "QEMU process started: $(cat "$PIDFILE")"
           echo "Waiting for WinPE startnet and Photoshop process scan..."
           sleep 170
-          printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
+          python3 - "$MONITOR" screendump "$PROCESS_SCREEN" <<'PY'
+import json, socket, sys, time
+path, action, target = sys.argv[1:4]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(10)
+s.connect(path)
+f = s.makefile("rwb", buffering=0)
+f.readline()
+f.write(b'{"execute":"qmp_capabilities"}\r\n')
+while True:
+    line = f.readline()
+    if b'"return"' in line: break
+cmd = {"execute":"screendump","arguments":{"filename":target}}
+f.write((json.dumps(cmd)+"\r\n").encode())
+while True:
+    line = f.readline()
+    if b'"return"' in line: break
+    if b'"error"' in line: raise SystemExit(line.decode(errors="replace"))
+s.close()
+PY || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
+          python3 - "$MONITOR" sendkey alt-tab <<'PY'
+import json, socket, sys
+s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.settimeout(10); s.connect(sys.argv[1]); f=s.makefile("rwb",buffering=0); f.readline(); f.write(b'{"execute":"qmp_capabilities"}\r\n')
+while b'"return"' not in f.readline(): pass
+cmd={"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"alt"},{"type":"qcode","data":"tab"}]}}
+f.write((json.dumps(cmd)+"\r\n").encode())
+while b'"return"' not in f.readline(): pass
+s.close()
+PY
+
           sleep 5
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
