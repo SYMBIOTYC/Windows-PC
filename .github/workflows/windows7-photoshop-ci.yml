@@ -26,7 +26,7 @@ permissions:
   contents: write
 concurrency:
   group: windows-pc-tiny10-photoshop
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   tiny10-vm:
     runs-on: ubuntu-24.04
@@ -45,7 +45,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-utils genisoimage curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
           docker version
+          docker info
           sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
+          docker run --rm windows-qemu-runner:latest --version
       - name: Download Windows and prepare Photoshop media
         if: github.event_name == 'push' || inputs.mode == 'build'
         env:
@@ -141,7 +143,7 @@ jobs:
           gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/tiny10.qcow2" --decrypt "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Run Tiny10 (Windows 10) VM
-        timeout-minutes: 180
+        timeout-minutes: 310
         shell: bash
         run: |
           set -euo pipefail
