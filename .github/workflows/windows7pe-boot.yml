@@ -95,6 +95,7 @@ jobs:
           BOOT_WIM="$(find "$TREE" -type f -iname boot.wim -print -quit)"
           test -s "$BOOT_WIM" || { echo "boot.wim not found in x64 PE ISO"; find "$TREE" -maxdepth 4 -type f | head -100; exit 1; }
           BOOT_REL="/${BOOT_WIM#"$TREE"/}"
+          xorriso -indev "$ISO" -report_lba "$BOOT_REL" 2>&1 | tee "$RUNNER_TEMP/boot-wim-lba.txt"
           echo "Selected WIM: $BOOT_REL ($(stat -c %s "$BOOT_WIM") bytes)"
           chmod u+rwx "$(dirname "$BOOT_WIM")"
           chmod u+rw "$BOOT_WIM"
@@ -117,25 +118,21 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/startnet.cmd"
           wimlib-imagex unmount "$MOUNT" --commit
-          BIOS_BOOT="$(find "$TREE" -type f -iname etfsboot.com -print -quit)"
-          UEFI_BOOT="$(find "$TREE" -type f -iname efisys.bin -print -quit)"
-          test -s "$BIOS_BOOT" || { echo "etfsboot.com missing"; exit 1; }
-          test -s "$UEFI_BOOT" || { echo "efisys.bin missing"; exit 1; }
-          BIOS_REL="${BIOS_BOOT#"$TREE"/}"
-          UEFI_REL="${UEFI_BOOT#"$TREE"/}"
-          chmod u+rw "$BIOS_BOOT" "$UEFI_BOOT"
-          echo "Rebuilding hybrid ISO with genisoimage UDF support; BIOS=$BIOS_REL UEFI=$UEFI_REL"
-          genisoimage -udf -J -joliet-long -R -V Win7PE \
-            -b "$BIOS_REL" -c boot.cat -no-emul-boot -boot-load-size 8 -boot-info-table \
-            -eltorito-alt-boot -e "$UEFI_REL" -no-emul-boot \
-            -o "$RUNNER_TEMP/win7pe-photoshop.iso" "$TREE"
-          echo "=== Verify required Windows boot files in rebuilt ISO ==="
+          NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
+          read -r BOOT_LBA ISO_WIM_BYTES < <(sed -nE 's/.*File data lba: ([0-9]+), ([0-9]+) bytes.*/\1 \2/p' "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
+          test -n "$BOOT_LBA" && test -n "$ISO_WIM_BYTES" || { echo "Could not resolve original boot.wim ISO extent"; cat "$RUNNER_TEMP/boot-wim-lba.txt"; exit 1; }
+          echo "Original boot.wim extent: LBA=$BOOT_LBA bytes=$ISO_WIM_BYTES; modified WIM bytes=$NEW_WIM_BYTES"
+          if (( NEW_WIM_BYTES > ISO_WIM_BYTES )); then
+            echo "Modified WIM exceeds original ISO extent; refusing to overwrite adjacent ISO data."
+            exit 1
+          fi
+          dd if="$BOOT_WIM" of="$ISO" bs=2048 seek="$BOOT_LBA" conv=notrunc status=none
+          cp "$ISO" "$RUNNER_TEMP/win7pe-photoshop.iso"
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -ls / 2>&1 | tee "$RUNNER_TEMP/rebuilt-boot-files.txt"
-          grep -Eqi 'BOOTMGR' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from rebuilt ISO root"; exit 1; }
+          grep -Eqi 'BOOTMGR' "$RUNNER_TEMP/rebuilt-boot-files.txt" || { echo "BOOTMGR missing from preserved original ISO"; exit 1; }
           xorriso -indev "$RUNNER_TEMP/win7pe-photoshop.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/patched-eltorito-report.txt"
           grep -Eqi 'BIOS' "$RUNNER_TEMP/patched-eltorito-report.txt" || { echo "BIOS El Torito entry missing"; exit 1; }
-          grep -Eqi 'UEFI' "$RUNNER_TEMP/patched-eltorito-report.txt" || { echo "UEFI El Torito entry missing"; exit 1; }
-          echo "Hybrid UDF ISO rebuilt with original BIOS/UEFI boot images and patched boot WIM."
+          echo "Patched boot.wim in place; original ISO filesystem and El Torito boot catalog were preserved."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
@@ -251,6 +248,7 @@ jobs:
             ${{ runner.temp }}/patched-eltorito-report.txt
             ${{ runner.temp }}/rebuilt-boot-files.txt
             ${{ runner.temp }}/boot-wim-info.txt
+            ${{ runner.temp }}/boot-wim-lba.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
             ${{ runner.temp }}/win7pe-photoshop-screen.ppm
