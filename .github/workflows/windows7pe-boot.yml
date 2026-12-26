@@ -131,37 +131,22 @@ jobs:
           set "PROOF_DRIVE="
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
-            echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:
-            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\startnet-proof.txt"
-            start "" cmd.exe /k "call %%D:\launch.cmd"
-            goto :eof
-          )
-          echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
-          if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
-          exit /b 0
-          CMD
-          test -s "$SYSTEM32_DIR/startnet.cmd"
-          cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
-          @echo off
-          echo WINPE_START_CMD_RUNNING
-          set "PROOF_DRIVE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
-          if defined PROOF_DRIVE echo WINPE_START_CMD_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
           set "LAUNCH_DRIVE="
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
           if defined LAUNCH_DRIVE (
+            echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
             if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%>>"%PROOF_DRIVE%\startnet-proof.txt"
             start "" cmd.exe /k "call %LAUNCH_DRIVE%\launch.cmd"
           ) else (
+            echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
             if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
           )
+          start "" "X:\Program Files\PEShell\PEShell.exe"
           exit /b 0
           CMD
-          test -s "$SYSTEM32_DIR/start.cmd"
-          test -s "$SYSTEM32_DIR/winpeshl.ini"
-          echo "Configured WinPE to run startnet.cmd first, before mounting the PE media and launching PEShell."
-          cat "$SYSTEM32_DIR/winpeshl.ini"
+          test -s "$SYSTEM32_DIR/startnet.cmd"
+          rm -f "$SYSTEM32_DIR/start.cmd" "$SYSTEM32_DIR/winpeshl.ini"
+          echo "Removed winpeshl.ini so WinPE executes startnet.cmd by default."
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
@@ -196,7 +181,7 @@ jobs:
           #include <tlhelp32.h>
           #include <stdio.h>
           int main(void) {
-              Sleep(45000);
+              Sleep(90000);
               HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
               if (snapshot == INVALID_HANDLE_VALUE) {
                   printf("PROCESS_SCAN_ERROR=%lu\n", (unsigned long)GetLastError());
@@ -270,7 +255,7 @@ jobs:
           trap cleanup EXIT
           echo "QEMU process started: $(cat "$PIDFILE")"
           echo "Waiting for WinPE startnet and Photoshop process scan..."
-          sleep 140
+          sleep 170
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
@@ -279,9 +264,11 @@ jobs:
           printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
           test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
           tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
-          cat "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" > "$RUNNER_TEMP/guest-screen-combined-ocr.txt"
-          grep -Eqi 'WINPE_START_CMD_RUNNING' "$RUNNER_TEMP/guest-screen-combined-ocr.txt" || { echo "WinPE start.cmd marker missing."; exit 1; }
-          grep -Eqi 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/guest-screen-combined-ocr.txt" || { echo "Photoshop process was not verified in the guest screen."; exit 1; }
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/startnet-proof.txt "$RUNNER_TEMP/startnet-proof.txt" || true
+          mcopy -i "$RUNNER_TEMP/proof.img" ::/procscan-output.txt "$RUNNER_TEMP/procscan-output.txt" || true
+          test -s "$RUNNER_TEMP/startnet-proof.txt" || { echo "Guest did not write startnet proof to the shared FAT disk."; exit 1; }
+          grep -q 'WINPE_STARTNET_RUNNING' "$RUNNER_TEMP/startnet-proof.txt" || { echo "WinPE startnet marker missing."; cat "$RUNNER_TEMP/startnet-proof.txt"; exit 1; }
+          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/procscan-output.txt" || { echo "Photoshop process was not verified inside the guest."; cat "$RUNNER_TEMP/procscan-output.txt" 2>/dev/null || true; exit 1; }
           echo "Captured WinPE startup console and application screen."
       - name: Upload boot proof
         if: always()
