@@ -145,7 +145,7 @@ jobs:
           WINPESHL="$SYSTEM32_DIR/winpeshl.ini"
           test -s "$WINPESHL" || { echo "winpeshl.ini missing; cannot preserve this Win7PE shell startup chain"; exit 1; }
           if ! grep -qi 'startnet\.cmd' "$WINPESHL"; then
-            awk 'BEGIN { inserted=0 } { print; if (!inserted && tolower($0) ~ /^mountpemedia\.exe/) { print "\"hide /NOCONSOLE /SILENT /WAIT startnet.cmd\""; inserted=1 } } END { if (!inserted) exit 2 }' "$WINPESHL" > "$WINPESHL.tmp"
+            awk 'BEGIN { inserted=0 } { print; if (!inserted && tolower($0) ~ /^mountpemedia\.exe/) { print "X:\\Windows\\System32\\cmd.exe, /c X:\\Windows\\System32\\startnet.cmd"; inserted=1 } } END { if (!inserted) exit 2 }' "$WINPESHL" > "$WINPESHL.tmp"
             mv "$WINPESHL.tmp" "$WINPESHL"
           fi
           grep -qi 'startnet\.cmd' "$WINPESHL"
