@@ -117,9 +117,9 @@ jobs:
           @echo off
           wpeinit
           set "PROOF_DRIVE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           if defined PROOF_DRIVE echo WINPE_STARTNET_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" (
             if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%%D:>>"%PROOF_DRIVE%\startnet-proof.txt"
             start "" cmd.exe /k "call %%D:\launch.cmd"
             goto :eof
@@ -199,14 +199,14 @@ jobs:
           cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
           @echo off
           set "PS_EXE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
           if not defined PS_EXE (
             echo PHOTOSHOP_CS6_NOT_FOUND
             pause
             exit /b 2
           )
           set "PROOF_DRIVE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           echo PROCESSOR_ARCHITECTURE=%PROCESSOR_ARCHITECTURE%
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
           if exist "%~dp0procscan.exe" (echo PROCESS_SCANNER_FILE_FOUND) else (echo PROCESS_SCANNER_FILE_MISSING)
