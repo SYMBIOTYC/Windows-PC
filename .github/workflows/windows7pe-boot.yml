@@ -17,7 +17,7 @@ jobs:
       - name: Install QEMU and diagnostics
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage xorriso wimtools fuse3
+          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64
       - name: Download and verify user-supplied 50MB ISO
         env:
           GH_TOKEN: ${{ github.token }}
@@ -30,28 +30,7 @@ jobs:
           cp "$DOWNLOADED_ISO" "$ISO"
           echo "cc8117851626cd4ff61dd605953fc336f71ba0abcb798b4477f2f98890612a98  $ISO" | sha256sum --check -
           file "$ISO"
-          echo "STAGE: original ISO El Torito boot metadata"
-          xorriso -indev "$DOWNLOADED_ISO" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/original-eltorito.txt"
-      - name: Baseline boot supplied WinPE ISO without modifications
-        shell: bash
-        run: |
-          set -euo pipefail
-          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
-          MONITOR="$RUNNER_TEMP/baseline-monitor.sock"
-          PIDFILE="$RUNNER_TEMP/baseline-qemu.pid"
-          SCREEN="$RUNNER_TEMP/baseline-screen.ppm"
-          qemu-system-x86_64 -name win7pe-original-baseline -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 2048 -drive "file=$ISO,media=cdrom,readonly=on" -boot order=d -vga std -display none -monitor "unix:$MONITOR,server,nowait" -daemonize -pidfile "$PIDFILE"
-          cleanup_baseline() {
-            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
-          }
-          trap cleanup_baseline EXIT
-          sleep 60
-          MONITOR_REPLY="$(printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 || true)"
-          printf '%s\n' "$MONITOR_REPLY"
-          test -s "$SCREEN" || { echo "Original ISO baseline screenshot missing"; exit 1; }
-          tesseract "$SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/baseline-screen-ocr.txt" || true
-          echo "Unmodified ISO baseline screenshot captured."
-      - name: Prepare Photoshop CS6 launch media for WinPE
+      - name: Prepare Photoshop CS6 launch media and process verifier
         env:
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
         run: |
@@ -63,6 +42,37 @@ jobs:
           unzip -q "$RUNNER_TEMP/photoshop.zip" -d "$RUNNER_TEMP/software/PhotoshopCS6Portable"
           EXE="$RUNNER_TEMP/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
           test -s "$EXE" || { echo "Photoshop CS6 x64 executable not found in archive"; find "$RUNNER_TEMP/software" -iname Photoshop.exe -print; exit 1; }
+          cat > "$RUNNER_TEMP/software/procscan.c" <<'C'
+          #include <windows.h>
+          #include <tlhelp32.h>
+          #include <stdio.h>
+          int main(void) {
+              Sleep(45000);
+              HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+              if (snapshot == INVALID_HANDLE_VALUE) {
+                  printf("PROCESS_SCAN_ERROR=%lu\n", (unsigned long)GetLastError());
+                  return 2;
+              }
+              PROCESSENTRY32W entry;
+              ZeroMemory(&entry, sizeof(entry));
+              entry.dwSize = sizeof(entry);
+              int found = 0;
+              if (Process32FirstW(snapshot, &entry)) {
+                  do {
+                      if (lstrcmpiW(entry.szExeFile, L"Photoshop.exe") == 0) {
+                          printf("PHOTOSHOP_PROCESS_FOUND pid=%lu\n", (unsigned long)entry.th32ProcessID);
+                          found = 1;
+                      }
+                  } while (Process32NextW(snapshot, &entry));
+              } else {
+                  printf("PROCESS_ENUMERATION_ERROR=%lu\n", (unsigned long)GetLastError());
+              }
+              CloseHandle(snapshot);
+              if (!found) printf("PHOTOSHOP_PROCESS_NOT_FOUND\n");
+              return found ? 0 : 1;
+          }
+          C
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -static -static-libgcc -o "$RUNNER_TEMP/software/procscan.exe" "$RUNNER_TEMP/software/procscan.c"
           cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
           @echo off
           set "PS_EXE="
@@ -75,13 +85,12 @@ jobs:
           echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
           start "" "%PS_EXE%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
-          ping -n 46 127.0.0.1 >nul
-          tasklist /fi "imagename eq Photoshop.exe"
+          "%~dp0procscan.exe"
           pause
           CMD
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           ls -lh "$RUNNER_TEMP/software.iso"
-          echo "Launch script prepared on SOFTWARE CD; original boot ISO remains unchanged."
+          echo "Launch script and native process verifier prepared on SOFTWARE CD."
       - name: Boot original Windows PE and launch Photoshop CS6
         shell: bash
         run: |
@@ -89,7 +98,8 @@ jobs:
           ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
-          SCREEN="$RUNNER_TEMP/win7pe-screen.ppm"
+          PROCESS_SCREEN="$RUNNER_TEMP/win7pe-process-screen.ppm"
+          APP_SCREEN="$RUNNER_TEMP/win7pe-photoshop-screen.ppm"
           qemu-system-x86_64 \
             -name win7pe-original-photoshop \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
@@ -130,21 +140,26 @@ jobs:
             printf 'sendkey ret\n'
           } | socat -T 20 - UNIX-CONNECT:"$MONITOR"
           echo "Launch command sent to WinPE."
-          sleep 100
-          MONITOR_REPLY="$(printf 'screendump %s\n' "$SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 || true)"
-          printf '%s\n' "$MONITOR_REPLY"
-          test -s "$SCREEN" || { echo "QEMU screenshot capture failed"; exit 1; }
-          tesseract "$SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-screen-ocr.txt" || true
-          echo "Original ISO boot and Photoshop launch attempt captured; verify tasklist/screen evidence."
+          sleep 70
+          printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
+          test -s "$PROCESS_SCREEN" || { echo "Process verification screenshot missing"; exit 1; }
+          tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
+          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          sleep 5
+          printf 'screendump %s\n' "$APP_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" || true
+          test -s "$APP_SCREEN" || { echo "Photoshop UI screenshot missing"; exit 1; }
+          tesseract "$APP_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-photoshop-screen-ocr.txt" || true
+          echo "Captured guest process enumeration and foreground application screen."
       - name: Upload boot proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/win7pe-serial.log
-            ${{ runner.temp }}/win7pe-screen.ppm
-            ${{ runner.temp }}/win7pe-screen-ocr.txt
+            ${{ runner.temp }}/win7pe-process-screen.ppm
+            ${{ runner.temp }}/win7pe-process-screen-ocr.txt
+            ${{ runner.temp }}/win7pe-photoshop-screen.ppm
+            ${{ runner.temp }}/win7pe-photoshop-screen-ocr.txt
             ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
           retention-days: 7
