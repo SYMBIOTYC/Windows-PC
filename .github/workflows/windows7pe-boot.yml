@@ -15,9 +15,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Install QEMU and diagnostics
+        timeout-minutes: 7
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3
+          set -euo pipefail
+          timeout 240s sudo apt-get -o Acquire::Retries=2 -o Dpkg::Use-Pty=0 update
+          timeout 240s sudo apt-get -o Dpkg::Use-Pty=0 install -y --no-install-recommends qemu-system-x86 qemu-utils socat tesseract-ocr unzip genisoimage gcc-mingw-w64-x86-64 xorriso wimtools fuse3
+          command -v qemu-system-x86_64
+          command -v wimlib-imagex
+          command -v xorriso
+          echo "QEMU and WinPE tooling installed."
       - name: Cache Windows 7 PE x64 ISO
         uses: actions/cache@v4
         with:
