@@ -139,27 +139,33 @@ jobs:
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
           echo WINPE_START_CMD_RUNNING
+          set "PROOF_DRIVE="
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          if defined PROOF_DRIVE echo WINPE_START_CMD_RUNNING>"%PROOF_DRIVE%\startnet-proof.txt"
           set "LAUNCH_DRIVE="
-          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
           if defined LAUNCH_DRIVE (
-            echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
-            call "%LAUNCH_DRIVE%\launch.cmd"
-            echo PROCESS_SCAN_RESULT:
-            type X:\procscan-output.txt
+            if defined PROOF_DRIVE echo PHOTOSHOP_MEDIA_FOUND_ON=%LAUNCH_DRIVE%>>"%PROOF_DRIVE%\startnet-proof.txt"
+            start "" cmd.exe /k "call %LAUNCH_DRIVE%\launch.cmd"
           ) else (
-            echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND
+            if defined PROOF_DRIVE echo PHOTOSHOP_LAUNCH_MEDIA_NOT_FOUND>>"%PROOF_DRIVE%\startnet-proof.txt"
           )
-          pause
+          exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           WINPESHL="$SYSTEM32_DIR/winpeshl.ini"
           test -s "$WINPESHL" || { echo "winpeshl.ini missing; cannot preserve this Win7PE shell startup chain"; exit 1; }
-          if ! grep -qi 'startnet\.cmd' "$WINPESHL"; then
-            awk 'BEGIN { inserted=0 } { print; if (!inserted && tolower($0) ~ /^mountpemedia\.exe/) { print "X:\\Windows\\System32\\cmd.exe, /c X:\\Windows\\System32\\startnet.cmd"; inserted=1 } } END { if (!inserted) exit 2 }' "$WINPESHL" > "$WINPESHL.tmp"
-            mv "$WINPESHL.tmp" "$WINPESHL"
-          fi
-          grep -qi 'startnet\.cmd' "$WINPESHL"
-          echo "Injected startnet.cmd into WinPE winpeshl LaunchApps after MountPEmedia.exe."
+          awk 'BEGIN { replaced=0 } {
+            if (tolower($0) ~ /hide .*start\.cmd/) {
+              print "X:\\Windows\\System32\\cmd.exe, /c X:\\Windows\\System32\\start.cmd"
+              replaced=1
+              next
+            }
+            print
+          } END { if (!replaced) exit 2 }' "$WINPESHL" > "$WINPESHL.tmp"
+          mv "$WINPESHL.tmp" "$WINPESHL"
+          grep -Fqi 'cmd.exe, /c X:\\Windows\\System32\\start.cmd' "$WINPESHL"
+          echo "Replaced hidden start.cmd wrapper with explicit WinPE cmd.exe launch."
           echo "=== Updated winpeshl.ini ==="
           cat "$WINPESHL"
           wimlib-imagex unmount "$MOUNT" --commit
