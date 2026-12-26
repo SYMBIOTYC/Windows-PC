@@ -17,17 +17,51 @@ jobs:
       - name: Install QEMU and diagnostics
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr
+          sudo apt-get install -y qemu-system-x86 qemu-utils socat tesseract-ocr unzip xorriso wimtools fuse3
       - name: Download and verify user-supplied 50MB ISO
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release download windows7pe-50mb --repo "$GITHUB_REPOSITORY" --pattern 'Windows7PESuper.Lite50MB.iso' --dir "$RUNNER_TEMP"
-          ISO="$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso"
+          ISO="$RUNNER_TEMP/win7pe-photoshop.iso"
           test "$(stat -c %s "$ISO")" -eq 52510720
           echo "cc8117851626cd4ff61dd605953fc336f71ba0abcb798b4477f2f98890612a98  $ISO" | sha256sum --check -
           file "$ISO"
+      - name: Prepare Photoshop CS6 launch media for WinPE
+        env:
+          PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
+        run: |
+          set -euo pipefail
+          case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or invalid"; exit 1;; esac
+          mkdir -p "$RUNNER_TEMP/pe-work/iso" "$RUNNER_TEMP/software/PhotoshopCS6Portable" "$RUNNER_TEMP/wim-mount"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/photoshop.zip" "$PHOTOSHOP_URL"
+          unzip -q "$RUNNER_TEMP/photoshop.zip" -d "$RUNNER_TEMP/software/PhotoshopCS6Portable"
+          EXE="$RUNNER_TEMP/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
+          test -s "$EXE" || { echo "Photoshop CS6 x64 executable not found in archive"; find "$RUNNER_TEMP/software" -iname Photoshop.exe -print; exit 1; }
+          genisoimage -quiet -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
+          xorriso -osirrox on -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -extract / "$RUNNER_TEMP/pe-work/iso" >/dev/null 2>&1
+          BOOT_WIM="$RUNNER_TEMP/pe-work/iso/sources/boot.wim"
+          test -s "$BOOT_WIM"
+          wimlib-imagex mount "$BOOT_WIM" 1 "$RUNNER_TEMP/wim-mount"
+          cat >> "$RUNNER_TEMP/wim-mount/Windows/System32/startnet.cmd" <<'CMD'
+          echo WIN7PE_STARTNET_REACHED
+          wpeinit
+          for %%D in (D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
+            if exist %%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe (
+              echo PHOTOSHOP_CS6_FOUND_ON_%%D
+              start "" "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
+              echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
+              goto :photoshop_done
+            )
+          )
+          echo PHOTOSHOP_CS6_NOT_FOUND
+          :photoshop_done
+          CMD
+          wimlib-imagex unmount "$RUNNER_TEMP/wim-mount" --commit
+          xorriso -indev "$RUNNER_TEMP/Windows7PESuper.Lite50MB.iso" -outdev "$RUNNER_TEMP/win7pe-photoshop.iso" -boot_image any replay -map "$BOOT_WIM" /sources/boot.wim -commit >/dev/null 2>&1
+          test -s "$RUNNER_TEMP/win7pe-photoshop.iso"
+          echo "Photoshop CS6 launch media prepared; Windows PE startnet.cmd will search the SOFTWARE CD and request launch." >> "$GITHUB_STEP_SUMMARY"
       - name: Boot Windows 7 PE in QEMU (3-minute limit)
         shell: bash
         run: |
@@ -70,6 +104,7 @@ jobs:
           tesseract "$SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-screen-ocr.txt" || true
           echo "VM remained running for ${SECONDS_TO_RUN}s; screenshot and OCR are attached as diagnostics."
           echo "Windows 7 PE boot session completed within the 180-second limit." >> "$GITHUB_STEP_SUMMARY"
+          echo "Photoshop launch requested from the attached SOFTWARE CD; confirm from screen OCR/logs, not assumption." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload boot proof
         if: always()
         uses: actions/upload-artifact@v4
@@ -79,5 +114,6 @@ jobs:
             ${{ runner.temp }}/win7pe-serial.log
             ${{ runner.temp }}/win7pe-screen.ppm
             ${{ runner.temp }}/win7pe-screen-ocr.txt
+            ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
           retention-days: 7
