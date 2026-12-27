@@ -279,6 +279,7 @@ jobs:
             exit /b 4
           )
           exit /b 0
+          CMD
           # Separate writable FAT disk: guest proof logs must not target the read-only SOFTWARE CD.
           PROOF_DISK="$RUNNER_TEMP/proof-disk.img"
           truncate -s 16M "$PROOF_DISK"
