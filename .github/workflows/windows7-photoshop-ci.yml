@@ -8,7 +8,6 @@ on:
         type: choice
         options:
           - build
-          - restore
         default: build
       run_minutes:
         description: VM runtime (1-300 minutes)
@@ -134,21 +133,8 @@ jobs:
           cmp "$RUNNER_TEMP/answer/autounattend.xml" "$RUNNER_TEMP/autounattend-iso-check.xml"
           mv "$RUNNER_TEMP/tiny10-unattended.iso" "$RUNNER_TEMP/tiny10.iso"
           qemu-img create -f qcow2 "$RUNNER_TEMP/tiny10.qcow2" 40G
-      - name: Restore encrypted VM image
-        if: inputs.mode == 'restore'
-        run: |
-          set -euo pipefail
-          test -n "$VM_ENCRYPTION_KEY" || { echo "WINDOWS_VM_ENCRYPTION_KEY secret is missing"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/restore"
-          gh release download tiny10-photoshop-base --repo "$GH_REPO" --pattern 'tiny10-photoshop-*.gpg.part*' --dir "$RUNNER_TEMP/restore"
-          mapfile -t chunks < <(find "$RUNNER_TEMP/restore" -type f -name 'tiny10-photoshop-*.gpg.part' | sort)
-          (( ${#chunks[@]} > 0 ))
-          cat "${chunks[@]}" > "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
-          test -s "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --output "$RUNNER_TEMP/tiny10.qcow2" --decrypt "$RUNNER_TEMP/tiny10-photoshop.qcow2.gpg"
-          qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
       - name: Run Tiny10 (Windows 10) VM
-        timeout-minutes: 5
+        timeout-minutes: ${{ fromJSON(inputs.run_minutes || '30') + 5 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -323,23 +309,10 @@ jobs:
           grep -q 'PHOTOSHOP_CS6_FILES_INSTALLED' /mnt/win7/Photoshop-CS6-install-status.txt
           grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt
           echo "Verified: Tiny10 (Windows 10) boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
-      - name: Encrypt and publish reusable VM image
+      - name: Keep VM image private
         if: github.event_name == 'push' || inputs.mode == 'build'
-        env:
-          VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
         run: |
-          set -euo pipefail
-          test -n "$VM_ENCRYPTION_KEY" || { echo "WINDOWS_VM_ENCRYPTION_KEY secret is missing"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/release"
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$VM_ENCRYPTION_KEY" --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --output "$RUNNER_TEMP/release/tiny10-photoshop.qcow2.gpg" "$RUNNER_TEMP/tiny10.qcow2"
-          split -b 1800m -d -a 3 --additional-suffix=.gpg.part "$RUNNER_TEMP/release/tiny10-photoshop.qcow2.gpg" "$RUNNER_TEMP/release/tiny10-photoshop-"
-          TAG=tiny10-photoshop-base
-          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release delete "$TAG" --yes --cleanup-tag --repo "$GH_REPO"
-          fi
-          gh release create "$TAG" --repo "$GH_REPO" --title "Tiny10 (Windows 10) + Photoshop CS6 reusable VM (encrypted)" --notes "Encrypted Tiny10 qcow2 VM image. Restore only through the repository workflow with WINDOWS_VM_ENCRYPTION_KEY. The archive is not distributed in plaintext."
-          gh release upload "$TAG" "$RUNNER_TEMP"/release/tiny10-photoshop-* --clobber --repo "$GH_REPO"
-          echo "Encrypted reusable VM image published as release asset(s): $TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "VM image publication is intentionally disabled: this repository is public and no private artifact destination is configured." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
