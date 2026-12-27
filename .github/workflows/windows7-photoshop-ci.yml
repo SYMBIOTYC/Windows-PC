@@ -130,7 +130,9 @@ jobs:
           sed -i "s/__WIN_PASS__/$WIN_PASS/g" "$RUNNER_TEMP/answer/autounattend.xml"
           xmllint --noout "$RUNNER_TEMP/answer/autounattend.xml"
           # Embed the answer file into the Windows ISO: a separate DVD was not detected by Setup.
-          xorriso -abort_on FAILURE -indev "$RUNNER_TEMP/tiny10.iso" -outdev "$RUNNER_TEMP/tiny10-unattended.iso" -map "$RUNNER_TEMP/answer/autounattend.xml" /autounattend.xml -boot_image any replay
+          # Keep Tiny10's existing hidden BIOS/EFI boot images intact; replay cannot
+          # reconstruct the hidden EFI image because it is not an ISO filesystem file.
+          xorriso -abort_on FAILURE -indev "$RUNNER_TEMP/tiny10.iso" -outdev "$RUNNER_TEMP/tiny10-unattended.iso" -map "$RUNNER_TEMP/answer/autounattend.xml" /autounattend.xml -boot_image any keep
           xorriso -osirrox on -indev "$RUNNER_TEMP/tiny10-unattended.iso" -extract /autounattend.xml "$RUNNER_TEMP/autounattend-iso-check.xml"
           cmp "$RUNNER_TEMP/answer/autounattend.xml" "$RUNNER_TEMP/autounattend-iso-check.xml"
           mv "$RUNNER_TEMP/tiny10-unattended.iso" "$RUNNER_TEMP/tiny10.iso"
