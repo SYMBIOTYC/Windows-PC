@@ -11,6 +11,7 @@ on:
         default: "180"
         type: string
 permissions:
+  actions: read
   contents: read
 jobs:
   win7pe-boot:
@@ -170,12 +171,27 @@ jobs:
           echo "Patched boot.wim in place and preserved original bootable ISO layout."
       - name: Prepare Photoshop CS6 launch media and process verifier
         env:
-          PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or invalid"; exit 1;; esac
           mkdir -p "$RUNNER_TEMP/software/PhotoshopCS6Portable"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/photoshop.zip" "$PHOTOSHOP_URL"
+          echo "Resolving latest unexpired private Actions artifact containing Photoshop archive..."
+          mapfile -t ARTIFACT_IDS < <(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts | map(select(.expired == false and (.name | startswith("win7pe-photoshop-proof-")))) | sort_by(.created_at) | reverse | .[].id')
+          test "${#ARTIFACT_IDS[@]}" -gt 0 || { echo "No unexpired Photoshop proof artifact exists; run the bootstrap workflow while its source artifact is available."; exit 1; }
+          FOUND_ARCHIVE=0
+          for ARTIFACT_ID in "${ARTIFACT_IDS[@]}"; do
+            CANDIDATE="$RUNNER_TEMP/source-artifact-$ARTIFACT_ID.zip"
+            echo "Checking source artifact $ARTIFACT_ID"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" --output "$CANDIDATE"
+            if unzip -Z1 "$CANDIDATE" | grep -Fxq "photoshop.zip"; then
+              unzip -p "$CANDIDATE" "photoshop.zip" > "$RUNNER_TEMP/photoshop.zip"
+              FOUND_ARCHIVE=1
+              echo "Using Photoshop archive from artifact $ARTIFACT_ID"
+              break
+            fi
+            rm -f "$CANDIDATE"
+          done
+          test "$FOUND_ARCHIVE" -eq 1 || { echo "No retained proof artifact contains photoshop.zip"; exit 1; }
           unzip -t "$RUNNER_TEMP/photoshop.zip" | tail -n 2
           unzip -q "$RUNNER_TEMP/photoshop.zip" -d "$RUNNER_TEMP/software/PhotoshopCS6Portable"
           echo "=== Photoshop archive layout ==="
@@ -330,4 +346,4 @@ jobs:
             ${{ runner.temp }}/guest-screen-combined-ocr.txt
             ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
