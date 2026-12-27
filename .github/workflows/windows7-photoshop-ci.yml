@@ -163,12 +163,14 @@ jobs:
           QEMU_DEBUG_LOG="$RUNNER_TEMP/qemu-debug.log"
           SCREEN="$RUNNER_TEMP/tiny10-guest-screen.ppm"
           OCR="$RUNNER_TEMP/tiny10-guest-screen-ocr.txt"
-          MONITOR="$RUNNER_TEMP/qemu-monitor.sock"
+          MONITOR_HOST=127.0.0.1
+          MONITOR_PORT=4444
           PIDFILE="$RUNNER_TEMP/qemu.pid"
           : > "$SERIAL_LOG"; : > "$QEMU_DEBUG_LOG"
-          monitor_command() { printf '%s\n' "$1" | socat -T 5 - UNIX-CONNECT:"$MONITOR"; }
+          monitor_command() { printf '%s\n' "$1" | socat -T 5 - TCP:"$MONITOR_HOST":"$MONITOR_PORT"; }
+          monitor_ready() { monitor_command "info status" >/dev/null 2>&1; }
           capture_guest_screen() {
-            if [[ -S "$MONITOR" ]]; then
+            if monitor_ready; then
               monitor_command "info status" || true
               monitor_command "screendump $SCREEN" || true
               if [[ -s "$SCREEN" ]]; then
@@ -185,13 +187,13 @@ jobs:
           diagnostic_dump() {
             echo "::group::VM serial console"; tail -n 160 "$SERIAL_LOG" 2>/dev/null || true; echo "::endgroup::"
             echo "::group::QEMU guest-error log"; tail -n 160 "$QEMU_DEBUG_LOG" 2>/dev/null || true; echo "::endgroup::"
-            if [[ -S "$MONITOR" ]]; then monitor_command "info status" || true; monitor_command "info block" || true; fi
+            if monitor_ready; then monitor_command "info status" || true; monitor_command "info block" || true; fi
             capture_guest_screen
           }
           cleanup_vm() {
             if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
             if docker inspect windows-tiny10-vm >/dev/null 2>&1; then
-              printf '%s\n' 'system_powerdown' | socat -T 3 - UNIX-CONNECT:"$MONITOR" || true
+              monitor_command "system_powerdown" >/dev/null 2>&1 || true
               for _ in $(seq 1 90); do
                 [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" == "true" ]] || break
                 sleep 1
@@ -205,7 +207,7 @@ jobs:
           QEMU_ARGS=(-name windows10-photoshop -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
-            -monitor "unix:$MONITOR,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
+            -monitor "tcp:$MONITOR_HOST:$MONITOR_PORT,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
             -netdev user,id=n1 -device e1000,netdev=n1)
           if [[ "$VM_MODE" == "build" ]]; then
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
@@ -218,6 +220,13 @@ jobs:
           if [[ -r /dev/kvm && -w /dev/kvm ]]; then DOCKER_ARGS+=(--device /dev/kvm --privileged); fi
           docker run "${DOCKER_ARGS[@]}" windows-qemu-runner:latest "${QEMU_ARGS[@]}"
           docker inspect windows-tiny10-vm --format 'Docker container {{.Id}} running={{.State.Running}}'
+          for _ in $(seq 1 30); do
+            monitor_ready && break
+            sleep 1
+          done
+          monitor_ready || { echo "QEMU monitor did not become reachable on 127.0.0.1:4444" >&2; docker logs windows-tiny10-vm || true; exit 1; }
+          echo "QEMU monitor reachable; guest status:"
+          monitor_command "info status"
           # Browser access is protected by HTTP Basic Auth; derive a dedicated password
           # from the repository-only encryption secret without printing the secret.
           NOVNC_PASSWORD="$(printf '%s' "${VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32)"
