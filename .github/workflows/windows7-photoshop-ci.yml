@@ -53,16 +53,18 @@ jobs:
         env:
           ISO_URL: https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
           PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
+          PHOTOSHOP_AUTH: ${{ secrets.PHOTOSHOP_ZIP_AUTH }}
           EXPECTED_SHA256: ${{ inputs.windows_iso_sha256 }}
         run: |
           set -euo pipefail
           case "$ISO_URL" in https://*) ;; *) echo "Tiny10 ISO URL is invalid"; exit 1;; esac
           case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or not HTTPS"; exit 1;; esac
+          test -n "$PHOTOSHOP_AUTH" || { echo "PHOTOSHOP_ZIP_AUTH secret is missing"; exit 1; }
           mkdir -p "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
           curl --fail --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/tiny10.iso" "$ISO_URL"
           isoinfo -d -i "$RUNNER_TEMP/tiny10.iso" > "$RUNNER_TEMP/tiny10-iso-info.txt"
           grep -qi "CD-ROM" "$RUNNER_TEMP/tiny10-iso-info.txt"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/photoshop-cs6-portable.zip" "$PHOTOSHOP_URL"
+          curl --fail --location --retry 3 --retry-all-errors --user "$PHOTOSHOP_AUTH" --output "$RUNNER_TEMP/photoshop-cs6-portable.zip" "$PHOTOSHOP_URL"
           if [[ -n "$EXPECTED_SHA256" ]]; then
             echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
           fi
