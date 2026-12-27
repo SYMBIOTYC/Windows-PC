@@ -143,20 +143,38 @@ jobs:
           path = Path(sys.argv[1])
           text = path.read_text(errors="replace")
           old = '"hide /NOCONSOLE /SILENT /WAIT start.cmd"'
-          new = r'%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c %SYSTEMDRIVE%\Windows\System32\start.cmd'
+          new = r'X:\Windows\System32\cmd.exe, /c X:\Windows\System32\start.cmd'
           if text.count(old) != 1:
               raise SystemExit(f"expected one hide entry, found {text.count(old)}")
           path.write_text(text.replace(old, new, 1))
           PYINI
+          cp "$SYSTEM32_DIR/winpeshl.ini" "$RUNNER_TEMP/winpeshl-patched.txt"
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
           setlocal EnableExtensions
           set "PROOF_DRIVE="
           set "LOGFILE=X:\startcmd-proof.txt"
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
-          if defined PROOF_DRIVE set "LOGFILE=%PROOF_DRIVE%\startcmd-proof.txt"
           call :log SA_WINPE_START_CMD_ENTERED
           call :log SA_WINPE_SYSTEM_DRIVE=%SystemDrive%
+          (
+            echo list disk
+            echo select disk 0
+            echo list partition
+            echo select partition 1
+            echo assign letter=P
+            echo list volume
+          ) > X:\assign-proof-disk.txt
+          diskpart /s X:\assign-proof-disk.txt > X:\diskpart-proof.log 2>&1
+          call :log SA_DISKPART_EXIT=%ERRORLEVEL%
+          if exist "P:\proof-marker.txt" set "PROOF_DRIVE=P:"
+          if not defined PROOF_DRIVE (
+            for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          )
+          if defined PROOF_DRIVE (
+            copy /y X:\startcmd-proof.txt "%PROOF_DRIVE%\startcmd-proof.txt" >nul 2>&1
+            copy /y X:\diskpart-proof.log "%PROOF_DRIVE%\diskpart-proof.log" >nul 2>&1
+            set "LOGFILE=%PROOF_DRIVE%\startcmd-proof.txt"
+          )
           call :log SA_PROOF_DRIVE=%PROOF_DRIVE%
           if not defined PROOF_DRIVE call :log SA_PROOF_DISK_NOT_FOUND_FALLBACK_X
           set "LAUNCH_DRIVE="
@@ -191,12 +209,18 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'MountPEmedia.exe' "$SYSTEM32_DIR/winpeshl.ini"
-          grep -Fq 'cmd.exe, /c %SYSTEMDRIVE%' "$SYSTEM32_DIR/winpeshl.ini"
+          grep -Fq 'cmd.exe, /c X:\Windows\System32\start.cmd' "$SYSTEM32_DIR/winpeshl.ini"
                     grep -Fq 'SA_WINPE_START_CMD_ENTERED' "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'SA_PROOF_DRIVE=' "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'SA_LAUNCH_CMD_EXIT_CODE=' "$SYSTEM32_DIR/start.cmd"
           echo "Patched start.cmd while preserving MountPEmedia startup ordering."
           wimlib-imagex unmount "$MOUNT" --commit
+          WIM_VERIFY="$RUNNER_TEMP/wim-verify"
+          mkdir -p "$WIM_VERIFY"
+          wimlib-imagex extract "$BOOT_WIM" 1 Windows/System32/winpeshl.ini --dest-dir="$WIM_VERIFY"
+          grep -Fq 'X:\Windows\System32\cmd.exe, /c X:\Windows\System32\start.cmd' "$WIM_VERIFY/Windows/System32/winpeshl.ini"
+          cp "$WIM_VERIFY/Windows/System32/winpeshl.ini" "$RUNNER_TEMP/winpeshl-wim-verified.txt"
+          echo "Committed WIM contains the explicit cmd.exe LaunchApps entry."
           wimlib-imagex optimize "$BOOT_WIM" --recompress
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
           read -r BOOT_LBA ISO_WIM_BYTES < <(sed -nE 's/.*File data lba:[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+).*/\1 \2/p' "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
@@ -396,7 +420,7 @@ jobs:
             fi
             if [[ -f "$RUNNER_TEMP/proof-disk.img" ]]; then
               mdir -i "$PROOF_IMAGE" :: 2>&1 | tee -a "$MONITOR_LOG"
-              for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt; do
+              for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt diskpart-proof.log; do
                 mcopy -i "$PROOF_IMAGE" "::$name" "$RUNNER_TEMP/$name" 2>&1 || true
               done
             fi
@@ -414,6 +438,7 @@ jobs:
           for elapsed in $(seq 0 5 150); do
             if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "QEMU_EXITED_EARLY elapsed=$elapsed"; break; fi
             mcopy -i "$PROOF_IMAGE" ::startcmd-proof.txt "$RUNNER_TEMP/startcmd-proof.txt" 2>/dev/null || true
+            mcopy -i "$PROOF_IMAGE" ::diskpart-proof.log "$RUNNER_TEMP/diskpart-proof.log" 2>/dev/null || true
             mcopy -i "$PROOF_IMAGE" ::photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt" 2>/dev/null || true
             mcopy -i "$PROOF_IMAGE" ::process-scan.log "$RUNNER_TEMP/process-scan.log" 2>/dev/null || true
             if grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/process-scan.log" 2>/dev/null; then
@@ -440,10 +465,10 @@ jobs:
           tesseract "$RUNNER_TEMP/win7pe-console-screen.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || true
           echo "=== Guest proof disk contents ==="
           mdir -i "$PROOF_IMAGE" :: | tee "$RUNNER_TEMP/step8-fat-directory.txt"
-          for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt; do
+          for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt diskpart-proof.log; do
             mcopy -i "$PROOF_IMAGE" "::$name" "$RUNNER_TEMP/$name" 2>&1 || true
           done
-          for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt; do
+          for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt diskpart-proof.log; do
             echo "=== $name ==="; cat "$RUNNER_TEMP/$name" 2>/dev/null || true
           done
           grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Guest did not confirm Photoshop launch."; exit 1; }
@@ -479,6 +504,9 @@ jobs:
             ${{ runner.temp }}/winpe-startup-files.txt
             ${{ runner.temp }}/boot-wim-lba.txt
             ${{ runner.temp }}/winpeshl-original.txt
+            ${{ runner.temp }}/winpeshl-patched.txt
+            ${{ runner.temp }}/winpeshl-wim-verified.txt
+            ${{ runner.temp }}/diskpart-proof.log
             ${{ runner.temp }}/startnet-original.txt
             ${{ runner.temp }}/startcmd-original.txt
             ${{ runner.temp }}/win7pe-process-screen.ppm
