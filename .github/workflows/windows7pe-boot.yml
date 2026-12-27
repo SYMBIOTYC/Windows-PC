@@ -291,9 +291,20 @@ jobs:
           ls -lh "$RUNNER_TEMP/software.iso"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
       - name: Boot patched Win7PE and verify Photoshop process
+        timeout-minutes: 5
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          STEP_LOG="$RUNNER_TEMP/step8-diagnostics.log"
+          QEMU_LOG="$RUNNER_TEMP/step8-qemu.log"
+          MONITOR_LOG="$RUNNER_TEMP/step8-monitor.log"
+          exec > >(tee -a "$STEP_LOG") 2>&1
+          export PS4='+ [$(date -u +%FT%TZ)] [step8] '
+          set -x
+          trap 'rc=$?; echo "STEP8_EXIT_CODE=$rc"; echo "STEP8_FINISHED_UTC=$(date -u +%FT%TZ)"; ps -eo pid,ppid,stat,etime,%cpu,%mem,args | grep -E "[q]emu-system|[s]ocat" || true; exit "$rc"' EXIT
+          echo "STEP8_STARTED_UTC=$(date -u +%FT%TZ)"
+          qemu-system-x86_64 --version
+          for f in "$RUNNER_TEMP/win7pe-photoshop.iso" "$RUNNER_TEMP/software.iso" "$RUNNER_TEMP/proof-disk.img"; do stat "$f"; sha256sum "$f"; done
           MONITOR="$RUNNER_TEMP/win7pe-monitor.sock"
           PIDFILE="$RUNNER_TEMP/win7pe.pid"
           PROCESS_SCREEN="$RUNNER_TEMP/win7pe-process-screen.ppm"
@@ -306,32 +317,59 @@ jobs:
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
+            -d guest_errors,cpu_reset -D "$QEMU_LOG" \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
-            if [[ -S "$MONITOR" ]]; then printf 'quit\n' | socat -T 2 - UNIX-CONNECT:"$MONITOR" || true; fi
-            if [[ -s "$PIDFILE" ]]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi
+            set +e
+            echo "=== QEMU cleanup diagnostics ==="
+            if [[ -s "$PIDFILE" ]]; then
+              QPID="$(cat "$PIDFILE")"
+              ps -p "$QPID" -o pid,ppid,stat,etime,%cpu,%mem,wchan:32,args
+              if [[ -S "$MONITOR" ]]; then
+                printf 'info status\ninfo block\ninfo version\n' | socat -T 3 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG"
+                printf 'quit\n' | socat -T 3 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG"
+              fi
+              for _ in $(seq 1 5); do kill -0 "$QPID" 2>/dev/null || break; sleep 1; done
+              kill -0 "$QPID" 2>/dev/null && kill "$QPID" 2>/dev/null || true
+            fi
+            if [[ -f "$RUNNER_TEMP/proof-disk.img" ]]; then
+              mdir -i "$RUNNER_TEMP/proof-disk.img" :: 2>&1 | tee -a "$MONITOR_LOG"
+              for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt; do
+                mcopy -i "$RUNNER_TEMP/proof-disk.img" "::$name" "$RUNNER_TEMP/$name" 2>&1 || true
+              done
+            fi
+            echo "=== QEMU diagnostic log tail ==="
+            tail -n 250 "$QEMU_LOG" 2>/dev/null || true
           }
           trap cleanup EXIT
-          echo "QEMU process started: $(cat "$PIDFILE")"
-          echo "Waiting for WinPE startnet and Photoshop process scan..."
-          sleep 170
-          printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          echo "QEMU_PID=$(cat "$PIDFILE")"
+          ps -p "$(cat "$PIDFILE")" -o pid,ppid,stat,etime,%cpu,%mem,wchan:32,args
+          echo "=== Boot wait: max 180s, telemetry every 10s ==="
+          for elapsed in $(seq 0 10 180); do
+            if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "QEMU_EXITED_EARLY elapsed=$elapsed"; break; fi
+            echo "BOOT_SAMPLE elapsed_seconds=$elapsed utc=$(date -u +%FT%TZ)"
+            printf 'info status\n' | socat -T 3 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG" || true
+            ps -p "$(cat "$PIDFILE")" -o pid,stat,etime,%cpu,%mem,wchan:32,args || true
+            mdir -i "$RUNNER_TEMP/proof-disk.img" :: 2>&1 | tee -a "$MONITOR_LOG" || true
+            sleep 10
+          done
+          printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG"
           test -s "$PROCESS_SCREEN" || { echo "Photoshop screen capture missing"; exit 1; }
           tesseract "$PROCESS_SCREEN" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-process-screen-ocr.txt" || true
-          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
+          printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG"
           sleep 3
-          printf 'screendump %s\n' "$RUNNER_TEMP/win7pe-console-screen.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
+          printf 'screendump %s\n' "$RUNNER_TEMP/win7pe-console-screen.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG"
           test -s "$RUNNER_TEMP/win7pe-console-screen.ppm" || { echo "WinPE console capture missing"; exit 1; }
           tesseract "$RUNNER_TEMP/win7pe-console-screen.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || true
-          printf 'quit\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
-          for _ in $(seq 1 10); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 1; done
-          kill "$(cat "$PIDFILE")" 2>/dev/null || true
-          mcopy -i "$RUNNER_TEMP/proof-disk.img" ::photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt" 2>/dev/null || true
-          mcopy -i "$RUNNER_TEMP/proof-disk.img" ::process-scan.log "$RUNNER_TEMP/process-scan.log" 2>/dev/null || true
-          echo "=== Guest launch proof ==="
-          cat "$RUNNER_TEMP/photoshop-process-proof.txt" 2>/dev/null || true
-          cat "$RUNNER_TEMP/process-scan.log" 2>/dev/null || true
-          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Guest did not confirm Photoshop launch; inspect guest proof logs."; exit 1; }
+          echo "=== Guest proof disk contents ==="
+          mdir -i "$RUNNER_TEMP/proof-disk.img" :: | tee "$RUNNER_TEMP/step8-fat-directory.txt"
+          for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt; do
+            mcopy -i "$RUNNER_TEMP/proof-disk.img" "::$name" "$RUNNER_TEMP/$name" 2>&1 || true
+          done
+          for name in photoshop-process-proof.txt process-scan.log startcmd-proof.txt software-media-proof.txt; do
+            echo "=== $name ==="; cat "$RUNNER_TEMP/$name" 2>/dev/null || true
+          done
+          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Guest did not confirm Photoshop launch."; exit 1; }
           grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/process-scan.log" || { echo "Photoshop.exe was not found by the guest process scanner."; exit 1; }
           grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/process-scan.log" || { echo "Guest process scanner did not return success."; exit 1; }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
@@ -347,6 +385,12 @@ jobs:
         with:
           name: win7pe-photoshop-proof-${{ github.run_id }}
           path: |
+            ${{ runner.temp }}/step8-diagnostics.log
+            ${{ runner.temp }}/step8-qemu.log
+            ${{ runner.temp }}/step8-monitor.log
+            ${{ runner.temp }}/step8-fat-directory.txt
+            ${{ runner.temp }}/startcmd-proof.txt
+            ${{ runner.temp }}/software-media-proof.txt
             ${{ runner.temp }}/eltorito-report.txt
             ${{ runner.temp }}/original-iso-screen.ppm
             ${{ runner.temp }}/original-iso-screen-ocr.txt
