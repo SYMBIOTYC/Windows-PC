@@ -172,7 +172,9 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'MountPEmedia.exe' "$SYSTEM32_DIR/winpeshl.ini"
-          grep -Fq 'SA_WINPE_START_CMD_RUNNING' "$SYSTEM32_DIR/start.cmd"
+          grep -Fq 'SA_WINPE_START_CMD_ENTERED' "$SYSTEM32_DIR/start.cmd"
+          grep -Fq 'SA_PROOF_DRIVE=' "$SYSTEM32_DIR/start.cmd"
+          grep -Fq 'SA_LAUNCH_CMD_EXIT_CODE=' "$SYSTEM32_DIR/start.cmd"
           echo "Patched start.cmd while preserving MountPEmedia startup ordering."
           wimlib-imagex unmount "$MOUNT" --commit
           wimlib-imagex optimize "$BOOT_WIM" --recompress
