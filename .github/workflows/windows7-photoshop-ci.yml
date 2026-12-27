@@ -134,7 +134,7 @@ jobs:
           mv "$RUNNER_TEMP/tiny10-unattended.iso" "$RUNNER_TEMP/tiny10.iso"
           qemu-img create -f qcow2 "$RUNNER_TEMP/tiny10.qcow2" 40G
       - name: Run Tiny10 (Windows 10) VM
-        timeout-minutes: ${{ fromJSON(inputs.run_minutes || '30') + 5 }}
+        timeout-minutes: 305
         shell: bash
         run: |
           set -euo pipefail
