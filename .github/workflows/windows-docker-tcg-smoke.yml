@@ -1,4 +1,4 @@
-name: Windows Docker TCG smoke test
+name: Windows Docker KVM smoke test
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-docker-tcg-smoke
+  group: windows-docker-kvm-smoke
   cancel-in-progress: true
 
 jobs:
@@ -19,49 +19,50 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Check free runner resources
+      - name: Check runner KVM support
         timeout-minutes: 1
         run: |
           set -euo pipefail
           docker version
           df -h /
           free -h
-          echo "KVM device present: $(test -e /dev/kvm && echo yes || echo no)"
-          echo "The test intentionally uses QEMU TCG and does not require /dev/kvm."
+          test -c /dev/kvm
+          echo "PASS: /dev/kvm exists on this runner."
 
-      - name: Start ready-made Windows container without KVM
+      - name: Start ready-made Windows container with KVM
         timeout-minutes: 3
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/windows-storage"
           docker pull dockurr/windows:latest
           smoke_password="$(openssl rand -hex 24)"
-          docker run -d --name windows-tcg-smoke \
+          docker run -d --name windows-kvm-smoke \
             --memory=5g --cpus=2 \
             -e VERSION=10 \
-            -e KVM=N \
+            -e KVM=Y \
             -e RAM_SIZE=3G \
             -e CPU_CORES=2 \
             -e DISK_SIZE=40G \
             -e USERNAME=Docker \
             -e PASSWORD="$smoke_password" \
             -e PROTECT=Y \
+            --device=/dev/kvm \
+            --device=/dev/net/tun \
             -p 127.0.0.1:8006:8006 \
             -p 127.0.0.1:3389:3389/tcp \
             --cap-add NET_ADMIN \
             -v "$RUNNER_TEMP/windows-storage:/storage" \
             --stop-timeout 30 \
             dockurr/windows:latest
-          echo "Container started; checking startup for at most 120 seconds."
           viewer_ready=false
           for i in $(seq 1 24); do
-            if ! docker inspect -f '{{.State.Running}}' windows-tcg-smoke | grep -qx true; then
-              docker logs windows-tcg-smoke || true
+            if ! docker inspect -f '{{.State.Running}}' windows-kvm-smoke | grep -qx true; then
+              docker logs windows-kvm-smoke || true
               exit 1
             fi
             http_code="$(curl --silent --output /dev/null --max-time 2 --write-out '%{http_code}' http://127.0.0.1:8006/ || true)"
             if [ "$http_code" = "200" ] || [ "$http_code" = "401" ]; then
-              echo "PASS: web viewer is reachable (HTTP $http_code; 401 is expected when PROTECT=Y)."
+              echo "PASS: web viewer reachable (HTTP $http_code)."
               viewer_ready=true
               break
             fi
@@ -69,31 +70,32 @@ jobs:
           done
           if [ "$viewer_ready" != true ]; then
             echo "Web viewer did not become reachable within 120 seconds."
-            docker logs windows-tcg-smoke || true
+            docker logs windows-kvm-smoke || true
             exit 1
           fi
-          docker logs windows-tcg-smoke 2>&1 | tee "$RUNNER_TEMP/windows-tcg-startup.log"
-          if ! docker top windows-tcg-smoke | grep -Eiq 'qemu|socat'; then
-            echo "Container is up but expected QEMU process was not found."
+          docker exec windows-kvm-smoke test -c /dev/kvm
+          if docker logs windows-kvm-smoke 2>&1 | grep -qi "KVM acceleration is disabled"; then
+            echo "KVM acceleration unexpectedly disabled inside the container."
             exit 1
           fi
-          echo "PASS: dockurr/windows started in KVM=N mode and QEMU process is present."
-          echo "This is a startup smoke test, not proof that Windows setup completed."
+          docker logs windows-kvm-smoke 2>&1 | tee "$RUNNER_TEMP/windows-kvm-startup.log"
+          echo "PASS: KVM device is available inside the container."
+          echo "This smoke test does not claim Windows setup has completed."
 
       - name: Preserve diagnostic logs
         if: always()
         run: |
-          docker logs windows-tcg-smoke > "$RUNNER_TEMP/windows-tcg-final.log" 2>&1 || true
-          docker inspect windows-tcg-smoke > "$RUNNER_TEMP/windows-tcg-inspect.json" 2>&1 || true
-          docker rm -f windows-tcg-smoke >/dev/null 2>&1 || true
+          docker logs windows-kvm-smoke > "$RUNNER_TEMP/windows-kvm-final.log" 2>&1 || true
+          docker inspect windows-kvm-smoke > "$RUNNER_TEMP/windows-kvm-inspect.json" 2>&1 || true
+          docker rm -f windows-kvm-smoke >/dev/null 2>&1 || true
 
       - name: Upload startup diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-docker-tcg-smoke-logs
+          name: windows-docker-kvm-smoke-logs
           path: |
-            ${{ runner.temp }}/windows-tcg-*.log
-            ${{ runner.temp }}/windows-tcg-inspect.json
+            ${{ runner.temp }}/windows-kvm-*.log
+            ${{ runner.temp }}/windows-kvm-inspect.json
           if-no-files-found: warn
           retention-days: 3
