@@ -218,9 +218,11 @@ jobs:
           WIM_VERIFY="$RUNNER_TEMP/wim-verify"
           mkdir -p "$WIM_VERIFY"
           wimlib-imagex extract "$BOOT_WIM" 1 Windows/System32/winpeshl.ini --dest-dir="$WIM_VERIFY"
-          grep -Fq 'X:\Windows\System32\cmd.exe, /c X:\Windows\System32\start.cmd' "$WIM_VERIFY/Windows/System32/winpeshl.ini"
-          cp "$WIM_VERIFY/Windows/System32/winpeshl.ini" "$RUNNER_TEMP/winpeshl-wim-verified.txt"
-          echo "Committed WIM contains the explicit cmd.exe LaunchApps entry."
+          WIM_VERIFIED_FILE="$(find "$WIM_VERIFY" -type f -iname winpeshl.ini -print -quit)"
+          test -n "$WIM_VERIFIED_FILE" || { find "$WIM_VERIFY" -maxdepth 5 -type f -print; echo "Committed WIM extraction did not produce winpeshl.ini"; exit 1; }
+          grep -Fq 'X:\Windows\System32\cmd.exe, /c X:\Windows\System32\start.cmd' "$WIM_VERIFIED_FILE"
+          cp "$WIM_VERIFIED_FILE" "$RUNNER_TEMP/winpeshl-wim-verified.txt"
+          echo "Committed WIM contains the explicit cmd.exe LaunchApps entry: $WIM_VERIFIED_FILE"
           wimlib-imagex optimize "$BOOT_WIM" --recompress
           NEW_WIM_BYTES="$(stat -c %s "$BOOT_WIM")"
           read -r BOOT_LBA ISO_WIM_BYTES < <(sed -nE 's/.*File data lba:[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*[0-9]+[[:space:]]*,[[:space:]]*([0-9]+).*/\1 \2/p' "$RUNNER_TEMP/boot-wim-lba.txt" | head -n 1)
