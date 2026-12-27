@@ -320,6 +320,7 @@ jobs:
             -d guest_errors,cpu_reset -D "$QEMU_LOG" \
             -daemonize -pidfile "$PIDFILE" -no-reboot
           cleanup() {
+            rc=$?
             set +e
             echo "=== QEMU cleanup diagnostics ==="
             if [[ -s "$PIDFILE" ]]; then
@@ -340,6 +341,10 @@ jobs:
             fi
             echo "=== QEMU diagnostic log tail ==="
             tail -n 250 "$QEMU_LOG" 2>/dev/null || true
+            echo "STEP8_EXIT_CODE=$rc"
+            echo "STEP8_FINISHED_UTC=$(date -u +%FT%TZ)"
+            ps -eo pid,ppid,stat,etime,%cpu,%mem,args | grep -E "[q]emu-system|[s]ocat" || true
+            return "$rc"
           }
           trap cleanup EXIT
           echo "QEMU_PID=$(cat "$PIDFILE")"
