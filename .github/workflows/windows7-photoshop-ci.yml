@@ -1,8 +1,5 @@
 name: Tiny10 (Windows 10) + Photoshop CS6 VM
 on:
-  push:
-    paths:
-      - ".github/workflows/windows7-photoshop-ci.yml"
   workflow_dispatch:
     inputs:
       mode:
