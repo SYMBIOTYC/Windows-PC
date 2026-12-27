@@ -19,33 +19,27 @@ The VM image is encrypted before publication because this repository is public a
 
 ## Important limits
 
-- The VM is QEMU running inside an ephemeral Ubuntu GitHub Actions runner. The VM exists only for the duration of a workflow run; `restore` boots the saved image again on a fresh runner.
-- GitHub-hosted runners may not expose KVM. QEMU then uses software emulation (TCG), which makes Windows 7 installation substantially slower. Set `run_minutes` high enough for first installation; the default is 300 minutes.
-- The workflow does not bypass Windows or Adobe licensing, activation, or sign-in. Use properly licensed media and activate Photoshop through the normal supported process. A successful file check is not proof of activation or of a successful interactive Photoshop session.
+- The VM image pipeline runs on an ephemeral GitHub Actions runner. The VM exists only for the duration of a workflow run; `restore` boots the saved image again on a fresh runner.
+- GitHub-hosted runners may not expose KVM. QEMU then uses software emulation (TCG), which makes Windows installation substantially slower.
+- The workflow does not bypass Windows or Adobe licensing, activation, or sign-in. Use properly licensed media and activate Photoshop through the normal supported process.
 - The release stores encrypted image chunks, not plaintext Windows/Photoshop binaries. Keep the encryption secret private and restrict repository administration.
 
+## Windows 11 Docker VM — experimental 1 GB profile
 
-## Alternative: ready-made Windows 10 Docker image (dockur/windows)
+A separate Compose profile is provided in `compose.windows11-1gb.yml`. It configures Windows 11, 1 GB guest RAM, 2 vCPUs, a 32 GB persistent disk, KVM acceleration, and localhost-only web/RDP ports.
 
-The simplest supported Docker route is to use the maintained `dockurr/windows` image instead of building a custom Windows/QEMU image in this repository. This is the upstream project's documented Docker Compose configuration, adapted to use Windows 10, persistent local storage, a required password, and localhost-only published ports.
-
-### Host requirements
-
-- Linux host with Docker Engine / Docker Compose.
-- Hardware virtualization enabled and `/dev/kvm` available to the host.
-- At least 8 GB RAM recommended for this configuration and 64 GB free disk space.
-- This upstream container requires KVM. Standard GitHub-hosted Actions runners and Docker Desktop on macOS do not provide the required KVM device, so this Compose service must be started on a supported Linux/KVM host. GitHub Actions can validate configuration, but should not be represented as a running Windows desktop without a real KVM-capable runner.
-
-### Start
+Start it on a Linux host that has Docker Compose and a working `/dev/kvm` device:
 
 ```bash
 cp .env.example .env
-# Edit .env and replace WINDOWS_PASSWORD with a strong password.
-docker compose pull
-docker compose up -d
-docker compose logs -f windows
+# Set WINDOWS_PASSWORD in .env to a strong password.
+docker compose -f compose.windows11-1gb.yml pull
+docker compose -f compose.windows11-1gb.yml up -d
+docker compose -f compose.windows11-1gb.yml logs -f windows11
 ```
 
-Open `http://127.0.0.1:8006` on the Docker host to follow installation. Windows installation is automatic and the disk persists in `./windows` across container restarts. RDP is bound to localhost on port 3389.
+Open `http://127.0.0.1:8006` on the host. VM state persists in `./windows11-1gb`; RDP listens on localhost port 3389.
+
+**Compatibility note:** this 1 GB profile is experimental and is below the upstream `dockurr/windows` published minimum of 2 GB available RAM. `RAM_CHECK=N` disables its preflight memory check; it does not make 1 GB officially supported or guarantee Windows 11 will boot or run reliably. The host must expose KVM to the container. This profile is configuration only: it does not create a remote host or deploy itself to Nevatal Cloud.
 
 Upstream project and license: https://github.com/dockur/windows (MIT). Windows installation media is downloaded by the upstream container; the user remains responsible for valid Windows licensing.
