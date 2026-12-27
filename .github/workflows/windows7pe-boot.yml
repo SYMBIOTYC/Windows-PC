@@ -306,7 +306,7 @@ jobs:
             -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
             -drive "file=$RUNNER_TEMP/win7pe-photoshop.iso,media=cdrom,readonly=on" \
-            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \\
+            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/proof-disk.img,format=raw,if=ide" -boot order=d \
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
