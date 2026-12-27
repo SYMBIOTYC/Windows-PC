@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       boot_seconds:
-        description: Maximum boot test window (seconds; capped at 180)
+        description: Maximum boot test window (seconds; capped at 60)
         required: true
-        default: "180"
+        default: "60"
         type: string
 permissions:
   actions: read
@@ -137,16 +137,38 @@ jobs:
           grep -Fq 'start.cmd' "$SYSTEM32_DIR/winpeshl.ini" || { echo "Original start.cmd startup entry missing"; exit 1; }
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
-          echo SA_WINPE_START_CMD_RUNNING
+          setlocal EnableExtensions
+          set "PROOF_DRIVE="
+          set "LOGFILE=X:\startcmd-proof.txt"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          if defined PROOF_DRIVE set "LOGFILE=%PROOF_DRIVE%\startcmd-proof.txt"
+          call :log SA_WINPE_START_CMD_ENTERED
+          call :log SA_PROOF_DRIVE=%PROOF_DRIVE%
+          if not defined PROOF_DRIVE call :log SA_PROOF_DISK_NOT_FOUND_FALLBACK_X
           set "LAUNCH_DRIVE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\launch.cmd" set "LAUNCH_DRIVE=%%D:"
-          if defined LAUNCH_DRIVE (
-            echo SA_SOFTWARE_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
-            call "%LAUNCH_DRIVE%\launch.cmd"
-            echo SA_PHOTOSHOP_LAUNCH_SCRIPT_RETURNED
-          ) else (
-            echo SA_SOFTWARE_MEDIA_NOT_FOUND
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
+            if exist "%%D:\launch.cmd" (
+              set "LAUNCH_DRIVE=%%D:"
+              call :log SA_LAUNCH_SCRIPT_FOUND_ON=%%D:
+            )
+            if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" call :log SA_PHOTOSHOP_EXE_FOUND_ON=%%D:
+            if exist "%%D:\proof-marker.txt" call :log SA_PROOF_MARKER_FOUND_ON=%%D:
           )
+          if not defined LAUNCH_DRIVE (
+            call :log SA_SOFTWARE_MEDIA_NOT_FOUND
+            exit /b 21
+          )
+          call :log SA_SOFTWARE_MEDIA_FOUND_ON=%LAUNCH_DRIVE%
+          call "%LAUNCH_DRIVE%\launch.cmd"
+          set "LAUNCH_RC=%ERRORLEVEL%"
+          call :log SA_LAUNCH_CMD_EXIT_CODE=%LAUNCH_RC%
+          if not "%LAUNCH_RC%"=="0" call :log SA_LAUNCH_CMD_FAILED
+          call :log SA_WINPE_START_CMD_EXITING
+          exit /b %LAUNCH_RC%
+          :log
+          >>"%LOGFILE%" echo [%DATE% %TIME%] %*
+          echo %*
+          exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'MountPEmedia.exe' "$SYSTEM32_DIR/winpeshl.ini"
@@ -244,7 +266,7 @@ jobs:
                   }
                   report(log, "PROCESS_SCAN_WAITING");
                   Sleep(2000);
-              } while ((DWORD)(GetTickCount() - started) < 120000);
+              } while ((DWORD)(GetTickCount() - started) < 45000);
               report(log, "PHOTOSHOP_PROCESS_NOT_FOUND");
               report(log, "PROCESS_SCAN_EXIT=1");
               if (log) fclose(log);
@@ -257,27 +279,33 @@ jobs:
           file "$RUNNER_TEMP/software/procscan.exe"
           cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
           @echo off
+          setlocal EnableExtensions
           set "PS_EXE="
           set "PROOF_DRIVE="
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
-          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
+            if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
+            if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
+          )
           if not defined PROOF_DRIVE exit /b 3
+          set "PROOF=%PROOF_DRIVE%\photoshop-process-proof.txt"
+          echo LAUNCH_CMD_ENTERED>>"%PROOF%"
+          echo SOFTWARE_CD=%~d0>>"%PROOF%"
+          echo PROOF_DISK=%PROOF_DRIVE%>>"%PROOF%"
           if not defined PS_EXE (
-            echo PHOTOSHOP_CS6_NOT_FOUND>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+            echo PHOTOSHOP_CS6_NOT_FOUND>>"%PROOF%"
             exit /b 2
           )
-          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          echo PHOTOSHOP_CS6_FOUND=%PS_EXE%>>"%PROOF%"
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF%"
           start "" "%PS_EXE%"
-          if errorlevel 1 (
-            echo PHOTOSHOP_START_FAILED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-            exit /b 5
-          )
+          set "START_RC=%ERRORLEVEL%"
+          echo PHOTOSHOP_START_ERRORLEVEL=%START_RC%>>"%PROOF%"
+          if not "%START_RC%"=="0" exit /b 5
           start "" /b "%~dp0procscan.exe" "%PROOF_DRIVE%\process-scan.log"
-          if errorlevel 1 (
-            echo PROCESS_SCANNER_START_FAILED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
-            exit /b 4
-          )
+          set "SCANNER_RC=%ERRORLEVEL%"
+          echo PROCESS_SCANNER_START_ERRORLEVEL=%SCANNER_RC%>>"%PROOF%"
+          if not "%SCANNER_RC%"=="0" exit /b 4
+          echo LAUNCH_CMD_EXIT_CODE=0>>"%PROOF%"
           exit /b 0
           CMD
           # Separate writable FAT disk: guest proof logs must not target the read-only SOFTWARE CD.
@@ -291,7 +319,7 @@ jobs:
           ls -lh "$RUNNER_TEMP/software.iso"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
       - name: Boot patched Win7PE and verify Photoshop process
-        timeout-minutes: 5
+        timeout-minutes: 2
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -349,14 +377,14 @@ jobs:
           trap cleanup EXIT
           echo "QEMU_PID=$(cat "$PIDFILE")"
           ps -p "$(cat "$PIDFILE")" -o pid,ppid,stat,etime,%cpu,%mem,wchan:32,args
-          echo "=== Boot wait: max 180s, telemetry every 10s ==="
-          for elapsed in $(seq 0 10 180); do
+          echo "=== Boot wait: max 55s, telemetry every 5s ==="
+          for elapsed in $(seq 0 5 55); do
             if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "QEMU_EXITED_EARLY elapsed=$elapsed"; break; fi
             echo "BOOT_SAMPLE elapsed_seconds=$elapsed utc=$(date -u +%FT%TZ)"
             printf 'info status\n' | socat -T 3 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG" || true
             ps -p "$(cat "$PIDFILE")" -o pid,stat,etime,%cpu,%mem,wchan:32,args || true
             mdir -i "$RUNNER_TEMP/proof-disk.img" :: 2>&1 | tee -a "$MONITOR_LOG" || true
-            sleep 10
+            sleep 5
           done
           printf 'screendump %s\n' "$PROCESS_SCREEN" | socat -T 10 - UNIX-CONNECT:"$MONITOR" 2>&1 | tee -a "$MONITOR_LOG"
           test -s "$PROCESS_SCREEN" || { echo "Photoshop screen capture missing"; exit 1; }
