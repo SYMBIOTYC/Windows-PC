@@ -143,17 +143,11 @@ jobs:
           path = Path(sys.argv[1])
           text = path.read_text(errors="replace")
           old = '"hide /NOCONSOLE /SILENT /WAIT start.cmd"'
-          new = r'"X:\Windows\System32\cmd.exe /c X:\Windows\System32\start.cmd"'
+          new = r'%SYSTEMDRIVE%\Windows\System32\cmd.exe, /c %SYSTEMDRIVE%\Windows\System32\start.cmd'
           if text.count(old) != 1:
               raise SystemExit(f"expected one hide entry, found {text.count(old)}")
           path.write_text(text.replace(old, new, 1))
           PYINI
-          cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
-          @echo off
-          >COM1 echo SA_STARTNET_ENTERED 2>nul
-          wpeinit
-          >COM1 echo SA_STARTNET_EXITED 2>nul
-          CMD
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
           setlocal EnableExtensions
@@ -197,9 +191,8 @@ jobs:
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'MountPEmedia.exe' "$SYSTEM32_DIR/winpeshl.ini"
-          grep -Fq 'cmd.exe /c X:' "$SYSTEM32_DIR/winpeshl.ini"
-          grep -Fq 'SA_STARTNET_ENTERED' "$SYSTEM32_DIR/startnet.cmd"
-          grep -Fq 'SA_WINPE_START_CMD_ENTERED' "$SYSTEM32_DIR/start.cmd"
+          grep -Fq 'cmd.exe, /c %SYSTEMDRIVE%' "$SYSTEM32_DIR/winpeshl.ini"
+                    grep -Fq 'SA_WINPE_START_CMD_ENTERED' "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'SA_PROOF_DRIVE=' "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'SA_LAUNCH_CMD_EXIT_CODE=' "$SYSTEM32_DIR/start.cmd"
           echo "Patched start.cmd while preserving MountPEmedia startup ordering."
