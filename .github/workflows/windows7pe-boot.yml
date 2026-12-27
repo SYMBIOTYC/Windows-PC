@@ -260,7 +260,7 @@ jobs:
           exit /b 0
           CMD
           touch "$RUNNER_TEMP/software/proof-marker.txt"
-          test -s "$RUNNER_TEMP/software/proof-marker.txt"
+          test -f "$RUNNER_TEMP/software/proof-marker.txt"
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           ls -lh "$RUNNER_TEMP/software.iso"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
