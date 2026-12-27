@@ -1,0 +1,27 @@
+services:
+  windows11:
+    image: dockurr/windows:latest
+    container_name: windows11-1gb
+    environment:
+      VERSION: "11"
+      RAM_SIZE: "1G"
+      RAM_CHECK: "N"
+      CPU_CORES: "2"
+      DISK_SIZE: "32G"
+      KVM: "Y"
+      USERNAME: "Docker"
+      PASSWORD: ${WINDOWS_PASSWORD:?Set WINDOWS_PASSWORD in .env}
+      PROTECT: "Y"
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "127.0.0.1:8006:8006"
+      - "127.0.0.1:3389:3389/tcp"
+      - "127.0.0.1:3389:3389/udp"
+    volumes:
+      - ./windows11-1gb:/storage
+    restart: unless-stopped
+    stop_grace_period: 2m
