@@ -23,3 +23,29 @@ The VM image is encrypted before publication because this repository is public a
 - GitHub-hosted runners may not expose KVM. QEMU then uses software emulation (TCG), which makes Windows 7 installation substantially slower. Set `run_minutes` high enough for first installation; the default is 300 minutes.
 - The workflow does not bypass Windows or Adobe licensing, activation, or sign-in. Use properly licensed media and activate Photoshop through the normal supported process. A successful file check is not proof of activation or of a successful interactive Photoshop session.
 - The release stores encrypted image chunks, not plaintext Windows/Photoshop binaries. Keep the encryption secret private and restrict repository administration.
+
+
+## Alternative: ready-made Windows 10 Docker image (dockur/windows)
+
+The simplest supported Docker route is to use the maintained `dockurr/windows` image instead of building a custom Windows/QEMU image in this repository. This is the upstream project's documented Docker Compose configuration, adapted to use Windows 10, persistent local storage, a required password, and localhost-only published ports.
+
+### Host requirements
+
+- Linux host with Docker Engine / Docker Compose.
+- Hardware virtualization enabled and `/dev/kvm` available to the host.
+- At least 8 GB RAM recommended for this configuration and 64 GB free disk space.
+- This upstream container requires KVM. Standard GitHub-hosted Actions runners and Docker Desktop on macOS do not provide the required KVM device, so this Compose service must be started on a supported Linux/KVM host. GitHub Actions can validate configuration, but should not be represented as a running Windows desktop without a real KVM-capable runner.
+
+### Start
+
+```bash
+cp .env.example .env
+# Edit .env and replace WINDOWS_PASSWORD with a strong password.
+docker compose pull
+docker compose up -d
+docker compose logs -f windows
+```
+
+Open `http://127.0.0.1:8006` on the Docker host to follow installation. Windows installation is automatic and the disk persists in `./windows` across container restarts. RDP is bound to localhost on port 3389.
+
+Upstream project and license: https://github.com/dockur/windows (MIT). Windows installation media is downloaded by the upstream container; the user remains responsible for valid Windows licensing.
