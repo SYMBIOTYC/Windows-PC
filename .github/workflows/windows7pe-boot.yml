@@ -274,11 +274,24 @@ jobs:
             exit /b 4
           )
           start "" "%PS_EXE%"
-          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED
+          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
+          echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
+          start "" /b "%~dp0procscan.exe" "%PROOF_DRIVE%\\process-scan.log"
+          if errorlevel 1 (
+            echo PROCESS_SCANNER_START_FAILED>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
+            exit /b 4
+          )
+          start "" "%PS_EXE%"
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
           exit /b 0
           CMD
-          touch "$RUNNER_TEMP/software/proof-marker.txt"
-          test -f "$RUNNER_TEMP/software/proof-marker.txt"
+          # Separate writable FAT disk: guest proof logs must not target the read-only SOFTWARE CD.
+          PROOF_DISK="$RUNNER_TEMP/proof-disk.img"
+          truncate -s 16M "$PROOF_DISK"
+          mkfs.vfat -F 16 "$PROOF_DISK" >/dev/null
+          printf 'SA_WRITABLE_PROOF_DISK\\n' > "$RUNNER_TEMP/proof-marker.txt"
+          mcopy -i "$PROOF_DISK" "$RUNNER_TEMP/proof-marker.txt" ::proof-marker.txt
+          test "$(mdir -i "$PROOF_DISK" :: | grep -c 'proof-marker.txt')" -eq 1
           genisoimage -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/software"
           ls -lh "$RUNNER_TEMP/software.iso"
           echo "Launch script and native process verifier prepared on SOFTWARE CD."
@@ -293,7 +306,8 @@ jobs:
             -name win7pe-photoshop-autostart \
             -machine pc,accel=tcg -cpu qemu64 -smp 2 -m 4096 \
             -drive "file=$RUNNER_TEMP/win7pe-photoshop.iso,media=cdrom,readonly=on" \
-            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d \
+            -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \\
+            -drive "file=$RUNNER_TEMP/proof-disk.img,format=raw,if=ide" -boot order=d \
             -vga std -display none -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
@@ -314,9 +328,17 @@ jobs:
           printf 'screendump %s\n' "$RUNNER_TEMP/win7pe-console-screen.ppm" | socat -T 10 - UNIX-CONNECT:"$MONITOR"
           test -s "$RUNNER_TEMP/win7pe-console-screen.ppm" || { echo "WinPE console capture missing"; exit 1; }
           tesseract "$RUNNER_TEMP/win7pe-console-screen.ppm" stdout 2>/dev/null | tee "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || true
-          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Photoshop.exe was not found by the guest process scanner."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
-          grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Guest process scanner did not return success."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
-          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/win7pe-console-screen-ocr.txt" || { echo "Photoshop launch was not confirmed in the guest console."; cat "$RUNNER_TEMP/win7pe-console-screen-ocr.txt"; exit 1; }
+          printf 'quit\\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
+          for _ in $(seq 1 10); do kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break; sleep 1; done
+          kill "$(cat "$PIDFILE")" 2>/dev/null || true
+          mcopy -i "$RUNNER_TEMP/proof-disk.img" ::photoshop-process-proof.txt "$RUNNER_TEMP/photoshop-process-proof.txt" 2>/dev/null || true
+          mcopy -i "$RUNNER_TEMP/proof-disk.img" ::process-scan.log "$RUNNER_TEMP/process-scan.log" 2>/dev/null || true
+          echo "=== Guest launch proof ==="
+          cat "$RUNNER_TEMP/photoshop-process-proof.txt" 2>/dev/null || true
+          cat "$RUNNER_TEMP/process-scan.log" 2>/dev/null || true
+          grep -q 'PHOTOSHOP_CS6_LAUNCH_REQUESTED' "$RUNNER_TEMP/photoshop-process-proof.txt" || { echo "Guest did not confirm Photoshop launch; inspect guest proof logs."; exit 1; }
+          grep -q 'PHOTOSHOP_PROCESS_FOUND' "$RUNNER_TEMP/process-scan.log" || { echo "Photoshop.exe was not found by the guest process scanner."; exit 1; }
+          grep -q 'PROCESS_SCAN_EXIT=0' "$RUNNER_TEMP/process-scan.log" || { echo "Guest process scanner did not return success."; exit 1; }
           printf 'sendkey alt-tab\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR"
           printf 'sendkey ret\n' | socat -T 5 - UNIX-CONNECT:"$MONITOR" || true
           sleep 5
@@ -345,7 +367,8 @@ jobs:
             ${{ runner.temp }}/win7pe-process-screen-ocr.txt
             ${{ runner.temp }}/win7pe-console-screen.ppm
             ${{ runner.temp }}/win7pe-console-screen-ocr.txt
-            ${{ runner.temp }}/guest-screen-combined-ocr.txt
+            ${{ runner.temp }}/photoshop-process-proof.txt
+            ${{ runner.temp }}/process-scan.log
             ${{ runner.temp }}/photoshop.zip
           if-no-files-found: warn
           retention-days: 30
