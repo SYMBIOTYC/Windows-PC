@@ -266,25 +266,19 @@ jobs:
             echo PHOTOSHOP_CS6_NOT_FOUND>"%PROOF_DRIVE%\photoshop-process-proof.txt"
             exit /b 2
           )
-          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%
-          echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP
-          start "" /b "%~dp0procscan.exe"
+          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+          start "" "%PS_EXE%"
           if errorlevel 1 (
-            echo PROCESS_SCANNER_START_FAILED
+            echo PHOTOSHOP_START_FAILED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
+            exit /b 5
+          )
+          start "" /b "%~dp0procscan.exe" "%PROOF_DRIVE%\process-scan.log"
+          if errorlevel 1 (
+            echo PROCESS_SCANNER_START_FAILED>>"%PROOF_DRIVE%\photoshop-process-proof.txt"
             exit /b 4
           )
-          start "" "%PS_EXE%"
-          echo PHOTOSHOP_CS6_FOUND: %PS_EXE%>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
-          echo PROCESS_SCAN_STARTED_BEFORE_PHOTOSHOP>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
-          start "" /b "%~dp0procscan.exe" "%PROOF_DRIVE%\\process-scan.log"
-          if errorlevel 1 (
-            echo PROCESS_SCANNER_START_FAILED>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
-            exit /b 4
-          )
-          start "" "%PS_EXE%"
-          echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF_DRIVE%\\photoshop-process-proof.txt"
           exit /b 0
-          CMD
           # Separate writable FAT disk: guest proof logs must not target the read-only SOFTWARE CD.
           PROOF_DISK="$RUNNER_TEMP/proof-disk.img"
           truncate -s 16M "$PROOF_DISK"
