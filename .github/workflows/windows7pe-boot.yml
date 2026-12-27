@@ -182,7 +182,9 @@ jobs:
           for ARTIFACT_ID in "${ARTIFACT_IDS[@]}"; do
             CANDIDATE="$RUNNER_TEMP/source-artifact-$ARTIFACT_ID.zip"
             echo "Checking source artifact $ARTIFACT_ID"
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" --output "$CANDIDATE"
+            curl --fail --silent --show-error --location --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" -o "$CANDIDATE"
+            test -s "$CANDIDATE" || { echo "Artifact $ARTIFACT_ID download is empty"; exit 1; }
+            unzip -tq "$CANDIDATE" >/dev/null || { echo "Artifact $ARTIFACT_ID is not a valid ZIP"; exit 1; }
             if unzip -Z1 "$CANDIDATE" | grep -Fxq "photoshop.zip"; then
               unzip -p "$CANDIDATE" "photoshop.zip" > "$RUNNER_TEMP/photoshop.zip"
               FOUND_ARCHIVE=1
