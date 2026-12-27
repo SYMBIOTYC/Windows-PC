@@ -135,6 +135,25 @@ jobs:
           # consequently the secondary SOFTWARE ISO was invisible to the launch script.
           grep -Fq 'MountPEmedia.exe' "$SYSTEM32_DIR/winpeshl.ini" || { echo "Original MountPEmedia startup entry missing"; exit 1; }
           grep -Fq 'start.cmd' "$SYSTEM32_DIR/winpeshl.ini" || { echo "Original start.cmd startup entry missing"; exit 1; }
+          # The bundled hide wrapper did not invoke start.cmd in the booted PE session.
+          # Launch it explicitly through cmd.exe after MountPEmedia has mounted SOFTWARE.
+          python3 - "$SYSTEM32_DIR/winpeshl.ini" <<'PYINI'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          text = path.read_text(errors="replace")
+          old = '"hide /NOCONSOLE /SILENT /WAIT start.cmd"'
+          new = r'"X:\Windows\System32\cmd.exe /c X:\Windows\System32\start.cmd"'
+          if text.count(old) != 1:
+              raise SystemExit(f"expected one hide entry, found {text.count(old)}")
+          path.write_text(text.replace(old, new, 1))
+          PYINI
+          cat > "$SYSTEM32_DIR/startnet.cmd" <<'CMD'
+          @echo off
+          >COM1 echo SA_STARTNET_ENTERED 2>nul
+          wpeinit
+          >COM1 echo SA_STARTNET_EXITED 2>nul
+          CMD
           cat > "$SYSTEM32_DIR/start.cmd" <<'CMD'
           @echo off
           setlocal EnableExtensions
@@ -172,11 +191,14 @@ jobs:
           exit /b %LAUNCH_RC%
           :log
           >>"%LOGFILE%" echo [%DATE% %TIME%] %*
+          >COM1 echo [%DATE% %TIME%] %* 2>nul
           echo %*
           exit /b 0
           CMD
           test -s "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'MountPEmedia.exe' "$SYSTEM32_DIR/winpeshl.ini"
+          grep -Fq 'cmd.exe /c X:' "$SYSTEM32_DIR/winpeshl.ini"
+          grep -Fq 'SA_STARTNET_ENTERED' "$SYSTEM32_DIR/startnet.cmd"
           grep -Fq 'SA_WINPE_START_CMD_ENTERED' "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'SA_PROOF_DRIVE=' "$SYSTEM32_DIR/start.cmd"
           grep -Fq 'SA_LAUNCH_CMD_EXIT_CODE=' "$SYSTEM32_DIR/start.cmd"
@@ -287,13 +309,17 @@ jobs:
           cat > "$RUNNER_TEMP/software/launch.cmd" <<'CMD'
           @echo off
           setlocal EnableExtensions
+          >COM1 echo SA_LAUNCH_CMD_ENTERED 2>nul
           set "PS_EXE="
           set "PROOF_DRIVE="
           for %%D in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do (
             if exist "%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe" set "PS_EXE=%%D:\PhotoshopCS6Portable\App\PhotoshopCS6_x64\Photoshop.exe"
             if exist "%%D:\proof-marker.txt" set "PROOF_DRIVE=%%D:"
           )
-          if not defined PROOF_DRIVE exit /b 3
+          if not defined PROOF_DRIVE (
+            >COM1 echo SA_LAUNCH_PROOF_DISK_NOT_FOUND 2>nul
+            exit /b 3
+          )
           set "PROOF=%PROOF_DRIVE%\photoshop-process-proof.txt"
           echo LAUNCH_CMD_ENTERED>>"%PROOF%"
           echo SOFTWARE_CD=%~d0>>"%PROOF%"
@@ -304,6 +330,7 @@ jobs:
           )
           echo PHOTOSHOP_CS6_FOUND=%PS_EXE%>>"%PROOF%"
           echo PHOTOSHOP_CS6_LAUNCH_REQUESTED>>"%PROOF%"
+          >COM1 echo PHOTOSHOP_CS6_LAUNCH_REQUESTED 2>nul
           start "" "%PS_EXE%"
           set "START_RC=%ERRORLEVEL%"
           echo PHOTOSHOP_START_ERRORLEVEL=%START_RC%>>"%PROOF%"
@@ -337,6 +364,7 @@ jobs:
           STEP_LOG="$RUNNER_TEMP/step8-diagnostics.log"
           QEMU_LOG="$RUNNER_TEMP/step8-qemu.log"
           MONITOR_LOG="$RUNNER_TEMP/step8-monitor.log"
+          SERIAL_LOG="$RUNNER_TEMP/winpe-serial.log"
           exec > >(tee -a "$STEP_LOG") 2>&1
           export PS4='+ [$(date -u +%FT%TZ)] [step8] '
           set -x
@@ -354,7 +382,7 @@ jobs:
             -drive "file=$RUNNER_TEMP/win7pe-photoshop.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" \
             -drive "file=$RUNNER_TEMP/proof-disk.img,format=raw,if=ide" -boot order=d \
-            -vga std -display none -usb -device usb-kbd -device usb-tablet \
+            -vga std -display none -serial "file:$SERIAL_LOG" -usb -device usb-kbd -device usb-tablet \
             -monitor "unix:$MONITOR,server,nowait" \
             -netdev user,id=n1 -device e1000,netdev=n1 \
             -d cpu_reset -D "$QEMU_LOG" \
@@ -444,6 +472,7 @@ jobs:
             ${{ runner.temp }}/step8-diagnostics.log
             ${{ runner.temp }}/step8-qemu.log
             ${{ runner.temp }}/step8-monitor.log
+            ${{ runner.temp }}/winpe-serial.log
             ${{ runner.temp }}/step8-fat-directory.txt
             ${{ runner.temp }}/proof-disk-partitions.txt
             ${{ runner.temp }}/startcmd-proof.txt
