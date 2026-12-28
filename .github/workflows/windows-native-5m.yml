@@ -150,12 +150,8 @@ jobs:
           $publicUrl = $env:REMOTE_DESKTOP_URL -replace '/vnc\.html$',''
           for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
             if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
-            $wsPid = [int](Get-Content (Join-Path $env:RUNNER_TEMP 'websockify.pid'))
-            $wsProcess = Get-Process -Id $wsPid -ErrorAction SilentlyContinue
-            if (-not $wsProcess) {
-              Get-Content (Join-Path $env:RUNNER_TEMP 'websockify.log'),(Join-Path $env:RUNNER_TEMP 'websockify-error.log') -ErrorAction SilentlyContinue
-              throw 'websockify process exited; see captured stdout/stderr above.'
-            }
+            # Probe the actual HTTP endpoint rather than the Python launcher PID.
+            # On Windows the launcher PID can exit while its server child remains active.
             if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
             try {
               $localProbe = Invoke-WebRequest -Uri 'http://127.0.0.1:6080/vnc.html' -UseBasicParsing -TimeoutSec 5
