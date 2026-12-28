@@ -297,17 +297,39 @@ jobs:
         run: |
           set -euo pipefail
           sudo modprobe nbd max_part=8
-          sudo qemu-nbd --connect=/dev/nbd0 "$RUNNER_TEMP/tiny10.qcow2"
+          sudo qemu-nbd --connect=/dev/nbd0 --partscan --format=qcow2 "$RUNNER_TEMP/tiny10.qcow2"
           cleanup() { sudo umount /mnt/win7 2>/dev/null || true; sudo qemu-nbd --disconnect /dev/nbd0 2>/dev/null || true; }
           trap cleanup EXIT
-          sudo partprobe /dev/nbd0
-          sleep 3
+          sudo udevadm settle --timeout=15 || true
+          sudo partprobe /dev/nbd0 || true
+          sudo udevadm settle --timeout=15 || true
           sudo mkdir -p /mnt/win7
-          sudo mount -t ntfs-3g -o ro /dev/nbd0p2 /mnt/win7
-          test -s /mnt/win7/Windows/System32/winload.exe
-          test -s '/mnt/win7/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe'
-          grep -q 'PHOTOSHOP_CS6_FILES_INSTALLED' /mnt/win7/Photoshop-CS6-install-status.txt
-          grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt
+          mapfile -t partitions < <(lsblk -lnpo NAME,TYPE /dev/nbd0 | awk '$2 == "part" {print $1}')
+          if (( ${#partitions[@]} == 0 )); then
+            echo "No guest partitions were exposed by qemu-nbd; disk layout:" >&2
+            sudo fdisk -l /dev/nbd0 >&2 || true
+            sudo lsblk -f /dev/nbd0 >&2 || true
+            exit 1
+          fi
+          verified=false
+          for partition in "${partitions[@]}"; do
+            if ! sudo mount -t ntfs-3g -o ro "$partition" /mnt/win7 2>/dev/null; then
+              continue
+            fi
+            if test -s /mnt/win7/Windows/System32/winload.exe \
+              && test -s '/mnt/win7/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe' \
+              && grep -q 'PHOTOSHOP_CS6_FILES_INSTALLED' /mnt/win7/Photoshop-CS6-install-status.txt \
+              && grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt; then
+              verified=true
+              break
+            fi
+            sudo umount /mnt/win7
+          done
+          if [[ "$verified" != true ]]; then
+            echo "No mounted partition contains both Windows boot files and Photoshop CS6 markers." >&2
+            sudo lsblk -f /dev/nbd0 >&2 || true
+            exit 1
+          fi
           echo "Verified: Tiny10 (Windows 10) boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
       - name: Keep VM image private
         if: github.event_name == 'push' || inputs.mode == 'build'
