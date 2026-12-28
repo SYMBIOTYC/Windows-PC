@@ -1,5 +1,9 @@
 name: Windows 10 VM — 5 minute session
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-5m.yml'
   workflow_dispatch:
     inputs:
       mode:
