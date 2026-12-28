@@ -136,8 +136,31 @@ jobs:
         shell: pwsh
         run: |
           $minutes = [int]$env:RUN_MINUTES
-          $tunnelPidFile = Join-Path $env:RUNNER_TEMP 'cloudflared.pid'
-          $tunnelPid = [int](Get-Content $tunnelPidFile)
+          $publicUrl = ($env:REMOTE_DESKTOP_URL -replace '/vnc\.html          for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
+            if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
+            if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
+            if (-not (Test-NetConnection 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'noVNC web listener stopped unexpectedly.' }
+            try {
+              $probe = Invoke-WebRequest -Uri "$publicUrl/vnc.html" -UseBasicParsing -TimeoutSec 8
+              if ($probe.StatusCode -ne 200) { throw 'Cloudflare public route returned a non-200 response.' }
+            } catch { throw "Cloudflare public route became unavailable: $($_.Exception.Message)" }
+            Write-Host "Native Windows desktop heartbeat: $elapsed / $($minutes*60) seconds"
+            Start-Sleep -Seconds 10
+          }
+
+      - name: Stop remote desktop services
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($file in @('cloudflared.pid','websockify.pid')) {
+            $path = Join-Path $env:RUNNER_TEMP $file
+            if (Test-Path $path) {
+              $procId = [int](Get-Content $path)
+              Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Stop-Service tvnserver -Force -ErrorAction SilentlyContinue
+,'')
           for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
             if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
             if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
