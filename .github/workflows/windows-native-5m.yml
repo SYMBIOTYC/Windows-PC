@@ -1,16 +1,18 @@
 # Auto-starts the maximum safe VNC window on push to main.
-name: Native Windows desktop — up to 350 minute session
+name: Native Windows desktop — up to 300 minute session
 on:
   push:
     branches: [main]
     paths:
       - '.github/workflows/windows-native-5m.yml'
+  repository_dispatch:
+    types: [cloud_pc_handoff]
   workflow_dispatch:
     inputs:
       run_minutes:
         description: Desktop access window
         required: true
-        default: "350"
+        default: "300"
         type: string
 permissions:
   contents: read
@@ -22,15 +24,15 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 360
     env:
-      RUN_MINUTES: ${{ inputs.run_minutes || '350' }}
+      RUN_MINUTES: ${{ github.event.client_payload.run_minutes || inputs.run_minutes || '300' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Validate session settings
         shell: pwsh
         run: |
           if (-not $env:VM_ENCRYPTION_KEY) { throw 'Missing repository secret WINDOWS_VM_ENCRYPTION_KEY.' }
-          if ($env:RUN_MINUTES -notmatch '^\d+$' -or [int]$env:RUN_MINUTES -lt 1 -or [int]$env:RUN_MINUTES -gt 350) {
-            throw 'This temporary desktop is limited to 1–350 minutes (GitHub-hosted job maximum: 6 hours).'
+          if ($env:RUN_MINUTES -notmatch '^\d+$' -or [int]$env:RUN_MINUTES -lt 1 -or [int]$env:RUN_MINUTES -gt 300) {
+            throw 'This temporary desktop is limited to 1–300 minutes (GitHub-hosted job maximum: 6 hours).'
           }
           "Native Windows runner: $env:RUNNER_OS" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           "No QEMU, Docker, KVM, or virtual-machine image is used." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
