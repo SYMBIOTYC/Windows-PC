@@ -19,7 +19,7 @@ concurrency:
 jobs:
   native-windows:
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 10
     env:
       RUN_MINUTES: ${{ inputs.run_minutes || '5' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
@@ -83,10 +83,10 @@ jobs:
           if ((Get-Item $cf).Length -lt 1MB) { throw 'cloudflared download is incomplete.' }
           $cfLog = Join-Path $env:RUNNER_TEMP 'cloudflared.log'
           $cfErr = Join-Path $env:RUNNER_TEMP 'cloudflared-error.log'
-          $tunnel = Start-Process -FilePath $cf -ArgumentList @('tunnel','--no-autoupdate','--url','http://127.0.0.1:6080') -PassThru -WindowStyle Hidden -RedirectStandardOutput $cfLog -RedirectStandardError $cfErr
+          $tunnel = Start-Process -FilePath $cf -ArgumentList @('tunnel','--no-autoupdate','--protocol','http2','--edge-ip-version','4','--url','http://127.0.0.1:6080') -PassThru -WindowStyle Hidden -RedirectStandardOutput $cfLog -RedirectStandardError $cfErr
           Set-Content -Path (Join-Path $env:RUNNER_TEMP 'cloudflared.pid') -Value $tunnel.Id
           $publicUrl = $null
-          for ($i=0; $i -lt 60; $i++) {
+          for ($i=0; $i -lt 20; $i++) {
             foreach ($log in @($cfLog,$cfErr)) {
               if (Test-Path $log) {
                 $match = Select-String -Path $log -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1
@@ -100,13 +100,13 @@ jobs:
           if (-not $publicUrl) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Cloudflare tunnel URL was not detected.' }
 
           $publicReady = $false
-          for ($i=0; $i -lt 30; $i++) {
-            if ($tunnel.HasExited) { throw 'Cloudflare tunnel exited before becoming ready.' }
+          for ($i=0; $i -lt 8; $i++) {
+            if ($tunnel.HasExited) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Cloudflare tunnel exited before becoming ready.' }
             try {
-              $probe = Invoke-WebRequest -Uri "$publicUrl/vnc.html" -UseBasicParsing -TimeoutSec 8
-              if ($probe.StatusCode -eq 200 -and $probe.Content -match 'noVNC|vnc') { $publicReady = $true; break }
+              $probe = Invoke-WebRequest -Uri "$publicUrl/vnc.html" -UseBasicParsing -TimeoutSec 3
+              if ($probe.StatusCode -eq 200) { $publicReady = $true; break }
             } catch {}
-            Start-Sleep -Seconds 3
+            Start-Sleep -Seconds 2
           }
           if (-not $publicReady) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Public noVNC route did not become ready.' }
 
