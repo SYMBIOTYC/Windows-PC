@@ -17,7 +17,7 @@ on:
       run_minutes:
         description: VM runtime (1-300 minutes)
         required: true
-        default: "180"
+        default: "5"
         type: string
       windows_iso_sha256:
         description: Tiny10 ISO SHA-256 (Windows 10 Enterprise LTSC 2019 x86)
@@ -26,7 +26,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: windows-pc-tiny10
+  group: windows-pc-tiny10-5m
   cancel-in-progress: false
 jobs:
   tiny10-vm:
@@ -36,7 +36,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VM_MODE: ${{ inputs.mode || 'build' }}
-      RUN_MINUTES: ${{ inputs.run_minutes || '180' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '5' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Checkout repository
@@ -191,6 +191,7 @@ jobs:
           monitor_command "info status"
           # Browser access is protected by HTTP Basic Auth; derive a dedicated password
           # from the repository-only encryption secret without printing the secret.
+          if [[ -z "$VM_ENCRYPTION_KEY" ]]; then echo "Missing repository secret WINDOWS_VM_ENCRYPTION_KEY; refusing to expose the temporary desktop with a predictable password." >&2; exit 1; fi
           NOVNC_PASSWORD="$(printf '%s' "${VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32)"
           test -n "$NOVNC_PASSWORD"
           echo "::add-mask::$NOVNC_PASSWORD"
@@ -245,8 +246,18 @@ jobs:
             echo "- This temporary URL is valid only while this Actions job is running."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Authenticated noVNC is ready: $NOVNC_URL/vnc.html"
-          echo "VM started; runtime limit: $RUN_MINUTES minutes."
-          echo "VM started; runtime limit: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
+          echo "Waiting up to 20 minutes for the Windows desktop; the five-minute session timer starts only after login."
+          BOOT_READY=false
+          for ((boot_elapsed=0; boot_elapsed<1200; boot_elapsed+=30)); do
+            if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "QEMU exited while Windows was booting." >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
+            capture_guest_screen
+            if grep -Eqi 'Recycle Bin|Type here to search|Search the web and Windows' "$OCR" 2>/dev/null; then BOOT_READY=true; break; fi
+            echo "Waiting for Windows desktop: ${boot_elapsed}s / 1200s"
+            sleep 30
+          done
+          if [[ "$BOOT_READY" != true ]]; then echo "Windows desktop was not detected within 20 minutes; refusing to consume the five-minute session window on an unfinished boot." >&2; diagnostic_dump; exit 1; fi
+          echo "Windows desktop detected. Five-minute access window starts now."
+          echo "Windows desktop detected; session runtime: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
           for ((elapsed=0; elapsed<RUN_MINUTES*60; elapsed+=30)); do
             if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "Dockerized QEMU exited at ${elapsed}s" >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
             echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
