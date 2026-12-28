@@ -23,8 +23,8 @@ jobs:
           curl --fail --location --retry 3 --retry-all-errors --output "$ISO" https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
           echo "7379dd7a3f87504b089163bc8018e0b8ea66e7b70b9b8550587bc961d045b30a  $ISO" | sha256sum --check -
           xorriso -indev "$ISO" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/boot-report.txt"
-          xorriso -indev "$ISO" -ls /sources | tee "$RUNNER_TEMP/sources-list.txt"
-          IMAGE_PATH="$(awk 'tolower($0) ~ /install\\.(wim|esd)$/ {print "/sources/" $NF; exit}' "$RUNNER_TEMP/sources-list.txt")"
+          xorriso -indev "$ISO" -ls / | tee "$RUNNER_TEMP/sources-list.txt"
+          IMAGE_PATH="$(awk 'tolower($0) ~ /install\\.(wim|esd)$/ {print "/" $NF; exit}' "$RUNNER_TEMP/sources-list.txt")"
           test -n "$IMAGE_PATH"
           IMAGE_NAME="${IMAGE_PATH##*/}"
           xorriso -osirrox on -indev "$ISO" -extract "$IMAGE_PATH" "$RUNNER_TEMP/$IMAGE_NAME"
