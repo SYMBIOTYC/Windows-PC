@@ -106,6 +106,15 @@ jobs:
           ) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           "REMOTE_DESKTOP_URL=$publicUrl/vnc.html" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "noVNC is ready: $publicUrl/vnc.html" | Write-Host
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'remote-desktop-url.txt') -Value $publicUrl/vnc.html -NoNewline -Encoding utf8
+
+      - name: Publish temporary desktop link
+        uses: actions/upload-artifact@v4
+        with:
+          name: remote-desktop-link-${{ github.run_id }}
+          path: ${{ runner.temp }}/remote-desktop-url.txt
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Keep desktop available for requested window
         shell: pwsh
