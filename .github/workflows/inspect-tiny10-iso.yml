@@ -1,8 +1,7 @@
 name: Inspect Tiny10 installation media
 
 on:
-  push:
-    branches: [fix/nbd-partition-scan]
+  workflow_dispatch:
 
 permissions:
   contents: read
