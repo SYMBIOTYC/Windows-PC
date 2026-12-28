@@ -19,7 +19,7 @@ concurrency:
 jobs:
   native-windows:
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       RUN_MINUTES: ${{ inputs.run_minutes || '5' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
@@ -60,13 +60,30 @@ jobs:
       # Keep both child processes in the same Actions step as the heartbeat.
       # Actions kills orphaned descendants at every step boundary.
       - name: Start desktop, publish link, and keep session alive
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $noVnc = Join-Path $env:RUNNER_TEMP 'noVNC'
-          git clone --depth 1 https://github.com/novnc/noVNC.git $noVnc
-          python -m pip install --disable-pip-version-check websockify
+          function Invoke-BoundedProcess {
+            param([string]$FilePath,[string[]]$ArgumentList,[int]$TimeoutSeconds,[string]$Name)
+            $out = Join-Path $env:RUNNER_TEMP "$Name.out.log"
+            $err = Join-Path $env:RUNNER_TEMP "$Name.err.log"
+            $p = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+            if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              Get-Content $out,$err -ErrorAction SilentlyContinue
+              throw "$Name exceeded its hard timeout of $TimeoutSeconds seconds."
+            }
+            if ($p.ExitCode -ne 0) {
+              Get-Content $out,$err -ErrorAction SilentlyContinue
+              throw "$Name failed with exit code $($p.ExitCode)."
+            }
+          }
+          $gitExe = (Get-Command git -ErrorAction Stop).Source
+          Invoke-BoundedProcess -FilePath $gitExe -ArgumentList @('-c','http.lowSpeedLimit=1000','-c','http.lowSpeedTime=20','clone','--depth','1','https://github.com/novnc/noVNC.git',$noVnc) -TimeoutSeconds 60 -Name 'novnc-clone'
           $pythonExe = (Get-Command python -ErrorAction Stop).Source
+          Invoke-BoundedProcess -FilePath $pythonExe -ArgumentList @('-m','pip','install','--disable-pip-version-check','--timeout','15','--retries','1','websockify') -TimeoutSeconds 90 -Name 'websockify-install'
           $wsLog = Join-Path $env:RUNNER_TEMP 'websockify.log'
           $wsErr = Join-Path $env:RUNNER_TEMP 'websockify-error.log'
           $ws = Start-Process -FilePath $pythonExe -ArgumentList @('-u','-m','websockify','--web',$noVnc,'6080','127.0.0.1:5900') -PassThru -WindowStyle Hidden -RedirectStandardOutput $wsLog -RedirectStandardError $wsErr
@@ -79,7 +96,7 @@ jobs:
           if (-not $ready) { Get-Content $wsLog,$wsErr -ErrorAction SilentlyContinue; throw 'Local noVNC endpoint failed to start.' }
 
           $cf = Join-Path $env:RUNNER_TEMP 'cloudflared.exe'
-          Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cf
+          Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cf -TimeoutSec 45
           if ((Get-Item $cf).Length -lt 1MB) { throw 'cloudflared download is incomplete.' }
           $cfLog = Join-Path $env:RUNNER_TEMP 'cloudflared.log'
           $cfErr = Join-Path $env:RUNNER_TEMP 'cloudflared-error.log'
