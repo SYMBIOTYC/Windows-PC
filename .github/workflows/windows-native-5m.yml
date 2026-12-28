@@ -1,4 +1,4 @@
-name: Native Windows desktop — 5 minute session
+name: Native Windows desktop — up to 350 minute session
 on:
   push:
     branches: [main]
@@ -9,7 +9,7 @@ on:
       run_minutes:
         description: Desktop access window
         required: true
-        default: "5"
+        default: "350"
         type: string
 permissions:
   contents: read
@@ -19,17 +19,17 @@ concurrency:
 jobs:
   native-windows:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 360
     env:
-      RUN_MINUTES: ${{ inputs.run_minutes || '5' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '350' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Validate session settings
         shell: pwsh
         run: |
           if (-not $env:VM_ENCRYPTION_KEY) { throw 'Missing repository secret WINDOWS_VM_ENCRYPTION_KEY.' }
-          if ($env:RUN_MINUTES -notmatch '^\d+$' -or [int]$env:RUN_MINUTES -lt 1 -or [int]$env:RUN_MINUTES -gt 5) {
-            throw 'This temporary desktop is limited to 1–5 minutes.'
+          if ($env:RUN_MINUTES -notmatch '^\d+$' -or [int]$env:RUN_MINUTES -lt 1 -or [int]$env:RUN_MINUTES -gt 350) {
+            throw 'This temporary desktop is limited to 1–350 minutes (GitHub-hosted job maximum: 6 hours).'
           }
           "Native Windows runner: $env:RUNNER_OS" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           "No QEMU, Docker, KVM, or virtual-machine image is used." | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
@@ -60,7 +60,7 @@ jobs:
       # Keep both child processes in the same Actions step as the heartbeat.
       # Actions kills orphaned descendants at every step boundary.
       - name: Start desktop, publish link, and keep session alive
-        timeout-minutes: 12
+        timeout-minutes: 355
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
