@@ -1,7 +1,8 @@
 name: Inspect Tiny10 ISO boot media
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [fix/nbd-partition-scan]
 
 permissions:
   contents: read
