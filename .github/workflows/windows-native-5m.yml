@@ -136,7 +136,8 @@ jobs:
         shell: pwsh
         run: |
           $minutes = [int]$env:RUN_MINUTES
-          $publicUrl = ($env:REMOTE_DESKTOP_URL -replace '/vnc\.html          for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
+          $publicUrl = $env:REMOTE_DESKTOP_URL -replace '/vnc\.html$',''
+          for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
             if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
             if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
             if (-not (Test-NetConnection 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'noVNC web listener stopped unexpectedly.' }
