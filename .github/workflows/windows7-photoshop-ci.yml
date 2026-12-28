@@ -2,6 +2,9 @@ name: Tiny10 Windows 10 VM (standalone)
 on:
   push:
     branches: [fix/nbd-partition-scan]
+    paths:
+      - '.github/workflows/windows7-photoshop-ci.yml'
+      - 'Dockerfile.windows-qemu'
   workflow_dispatch:
     inputs:
       mode:
