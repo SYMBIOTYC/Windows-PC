@@ -92,7 +92,7 @@ jobs:
             if ($tunnel.HasExited) { Get-Content $cfLog; throw 'Cloudflare quick tunnel exited unexpectedly.' }
             Start-Sleep -Seconds 2
           }
-          if (-not $publicUrl) { Get-Content $cfLog; throw 'Cloudflare tunnel URL was not detected.' }
+          if (-not $publicUrl) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Cloudflare tunnel URL was not detected.' }
           @(
             '## Native Windows desktop (no VM)'
             "- noVNC: $publicUrl/vnc.html"
