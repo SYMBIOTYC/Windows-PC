@@ -96,6 +96,22 @@ jobs:
             Start-Sleep -Seconds 2
           }
           if (-not $publicUrl) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Cloudflare tunnel URL was not detected within 120 seconds.' }
+          # The quick-tunnel URL can appear in logs before Cloudflare has registered
+          # an edge connection. Do not publish it until the public route responds.
+          $publicReady = $false
+          for ($i=0; $i -lt 30; $i++) {
+            if ($tunnel.HasExited) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Cloudflare tunnel exited before the public route became ready.' }
+            try {
+              $probe = Invoke-WebRequest -Uri "$publicUrl/vnc.html" -UseBasicParsing -TimeoutSec 8
+              if ($probe.StatusCode -eq 200 -and $probe.Content -match 'noVNC|vnc') { $publicReady = $true; break }
+            } catch {}
+            Start-Sleep -Seconds 3
+          }
+          if (-not $publicReady) {
+            Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue
+            throw 'Cloudflare public route did not become ready; refusing to publish an unverified URL.'
+          }
+          'Cloudflare public noVNC route returned HTTP 200.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           @(
             '## Native Windows desktop (no VM)'
             "- noVNC: $publicUrl/vnc.html"
@@ -120,9 +136,13 @@ jobs:
         shell: pwsh
         run: |
           $minutes = [int]$env:RUN_MINUTES
+          $tunnelPidFile = Join-Path $env:RUNNER_TEMP 'cloudflared.pid'
+          $tunnelPid = [int](Get-Content $tunnelPidFile)
           for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
             if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
             if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
+            if (-not (Get-Process -Id $tunnelPid -ErrorAction SilentlyContinue)) { throw 'Cloudflare tunnel process stopped unexpectedly.' }
+            if (-not (Test-NetConnection 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'noVNC web listener stopped unexpectedly.' }
             Write-Host "Native Windows desktop heartbeat: $elapsed / $($minutes*60) seconds"
             Start-Sleep -Seconds 10
           }
