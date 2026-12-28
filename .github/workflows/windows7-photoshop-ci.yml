@@ -39,13 +39,11 @@ jobs:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-utils ovmf genisoimage xorriso dosfstools mtools curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
-          test -s /usr/share/OVMF/OVMF_CODE_4M.fd && test -s /usr/share/OVMF/OVMF_VARS_4M.fd
+          sudo apt-get install -y qemu-utils genisoimage xorriso dosfstools mtools curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
           docker version
           docker info
           sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
           docker run --rm windows-qemu-runner:latest --version
-          docker run --rm --entrypoint bash windows-qemu-runner:latest -lc 'test -s /usr/share/OVMF/OVMF_CODE_4M.fd && test -s /usr/share/OVMF/OVMF_VARS_4M.fd && qemu-system-x86_64 --version'
       - name: Download Windows and prepare Photoshop media
         if: github.event_name == 'push' || inputs.mode == 'build'
         env:
@@ -63,7 +61,7 @@ jobs:
           isoinfo -d -i "$RUNNER_TEMP/tiny10.iso" > "$RUNNER_TEMP/tiny10-iso-info.txt"
           grep -qi "CD-ROM" "$RUNNER_TEMP/tiny10-iso-info.txt"
           xorriso -indev "$RUNNER_TEMP/tiny10.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/tiny10-boot-report.txt"
-          grep -Eqi "UEFI|EFI" "$RUNNER_TEMP/tiny10-boot-report.txt" || { echo "Tiny10 ISO has no UEFI El Torito boot entry; refusing to start an unbootable guest." >&2; exit 1; }
+          grep -Eqi "BIOS" "$RUNNER_TEMP/tiny10-boot-report.txt" || { echo "Tiny10 ISO has no UEFI El Torito boot entry; refusing to start an unbootable guest." >&2; exit 1; }
           curl --fail --location --retry 3 --retry-all-errors --user "$PHOTOSHOP_AUTH" --output "$RUNNER_TEMP/photoshop-cs6-portable.zip" "$PHOTOSHOP_URL"
           if [[ -n "$EXPECTED_SHA256" ]]; then
             echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
@@ -110,8 +108,8 @@ jobs:
                 <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
               </component>
               <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><ConvertToGPT>true</ConvertToGPT><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition><CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition><ModifyPartition wcm:action="add"><Order>3</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
-                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo></OSImage></ImageInstall>
+                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>100</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>2</PartitionID></InstallTo></OSImage></ImageInstall>
                 <UserData><AcceptEula>true</AcceptEula><FullName>Runner</FullName><Organization>Temporary CI</Organization></UserData>
               </component>
             </settings>
@@ -194,13 +192,7 @@ jobs:
             diagnostic_dump
           }
           trap cleanup_vm EXIT
-          OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd
-          OVMF_VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd
-          test -s "$OVMF_CODE" && test -s "$OVMF_VARS_TEMPLATE" || { echo "OVMF UEFI firmware files are missing" >&2; exit 1; }
-          cp "$OVMF_VARS_TEMPLATE" "$RUNNER_TEMP/OVMF_VARS.fd"
           QEMU_ARGS=(-name windows10-photoshop -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
-            -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_CODE"
-            -drive "if=pflash,format=raw,unit=1,file=$RUNNER_TEMP/OVMF_VARS.fd"
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
             -monitor "tcp:$MONITOR_HOST:$MONITOR_PORT,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
@@ -291,7 +283,7 @@ jobs:
             echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
             if (( elapsed % 60 == 0 )); then
               capture_guest_screen
-              if (( elapsed >= 120 )) && grep -Eqi 'Boot failed|not a bootable disk|cannot boot from CD|no bootable device|start pxe over|UEFI Interactive Shell|Shell>' "$OCR"; then
+              if (( elapsed >= 120 )) && grep -Eqi 'Boot failed|not a bootable disk|cannot boot from CD|CDROM: Cannot boot from CD|no bootable device|start pxe over|UEFI Interactive Shell|Shell>' "$OCR"; then
                 echo "Firmware could not boot the attached Windows ISO; stopping instead of burning the full VM runtime." >&2
                 diagnostic_dump
                 exit 1
