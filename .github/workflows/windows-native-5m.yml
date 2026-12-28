@@ -68,14 +68,25 @@ jobs:
           $noVnc = Join-Path $env:RUNNER_TEMP 'noVNC'
           git clone --depth 1 https://github.com/novnc/noVNC.git $noVnc
           python -m pip install --disable-pip-version-check websockify
-          $ws = Start-Process -FilePath python -ArgumentList @('-m','websockify','--web',$noVnc,'6080','127.0.0.1:5900') -PassThru -WindowStyle Hidden
+          $pythonExe = (Get-Command python -ErrorAction Stop).Source
+          $wsLog = Join-Path $env:RUNNER_TEMP 'websockify.log'
+          $wsErr = Join-Path $env:RUNNER_TEMP 'websockify-error.log'
+          $ws = Start-Process -FilePath $pythonExe -ArgumentList @('-u','-m','websockify','--web',$noVnc,'6080','127.0.0.1:5900') -PassThru -WindowStyle Hidden -RedirectStandardOutput $wsLog -RedirectStandardError $wsErr
           Set-Content -Path (Join-Path $env:RUNNER_TEMP 'websockify.pid') -Value $ws.Id
           $webReady = $false
           for ($i=0; $i -lt 30; $i++) {
             try { $r = Invoke-WebRequest 'http://127.0.0.1:6080/vnc.html' -UseBasicParsing -TimeoutSec 3; if ($r.StatusCode -eq 200) { $webReady = $true; break } } catch {}
             Start-Sleep -Seconds 2
           }
-          if (-not $webReady) { throw 'noVNC web endpoint did not become ready.' }
+          if (-not $webReady) {
+            Get-Content $wsLog,$wsErr -ErrorAction SilentlyContinue
+            if ($ws.HasExited) { throw "websockify exited during startup with code $($ws.ExitCode)." }
+            throw 'noVNC web endpoint did not become ready.'
+          }
+          if ($ws.HasExited) {
+            Get-Content $wsLog,$wsErr -ErrorAction SilentlyContinue
+            throw "websockify exited immediately after its HTTP readiness probe with code $($ws.ExitCode)."
+          }
           $cf = Join-Path $env:RUNNER_TEMP 'cloudflared.exe'
           Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cf
           if ((Get-Item $cf).Length -lt 1MB) { throw 'cloudflared download is incomplete.' }
@@ -139,6 +150,12 @@ jobs:
           $publicUrl = $env:REMOTE_DESKTOP_URL -replace '/vnc\.html$',''
           for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
             if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
+            $wsPid = [int](Get-Content (Join-Path $env:RUNNER_TEMP 'websockify.pid'))
+            $wsProcess = Get-Process -Id $wsPid -ErrorAction SilentlyContinue
+            if (-not $wsProcess) {
+              Get-Content (Join-Path $env:RUNNER_TEMP 'websockify.log'),(Join-Path $env:RUNNER_TEMP 'websockify-error.log') -ErrorAction SilentlyContinue
+              throw 'websockify process exited; see captured stdout/stderr above.'
+            }
             if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
             try {
               $localProbe = Invoke-WebRequest -Uri 'http://127.0.0.1:6080/vnc.html' -UseBasicParsing -TimeoutSec 5
