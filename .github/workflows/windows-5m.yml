@@ -1,0 +1,335 @@
+name: Windows 10 VM — 5 minute session
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Start a temporary Windows 10 VM
+        required: true
+        type: choice
+        options:
+          - build
+        default: build
+      run_minutes:
+        description: VM runtime (1-300 minutes)
+        required: true
+        default: "5"
+        type: string
+      windows_iso_sha256:
+        description: Tiny10 ISO SHA-256 (Windows 10 Enterprise LTSC 2019 x86)
+        required: false
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: windows-pc-main-5m
+  cancel-in-progress: false
+jobs:
+  tiny10-vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VM_MODE: ${{ inputs.mode || 'build' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '5' }}
+      VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install VM and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-utils genisoimage xorriso dosfstools mtools curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
+          docker version
+          docker info
+          sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
+          docker run --rm windows-qemu-runner:latest --version
+      - name: Download Windows installation media
+        if: github.event_name == 'push' || inputs.mode == 'build'
+        env:
+          ISO_URL: https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
+          EXPECTED_SHA256: ${{ inputs.windows_iso_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$ISO_URL" in https://*) ;; *) echo "Tiny10 ISO URL is invalid"; exit 1;; esac
+          curl --fail --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/tiny10.iso" "$ISO_URL"
+          isoinfo -d -i "$RUNNER_TEMP/tiny10.iso" > "$RUNNER_TEMP/tiny10-iso-info.txt"
+          grep -qi "CD-ROM" "$RUNNER_TEMP/tiny10-iso-info.txt"
+          xorriso -indev "$RUNNER_TEMP/tiny10.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/tiny10-boot-report.txt"
+          grep -Eqi "BIOS" "$RUNNER_TEMP/tiny10-boot-report.txt" || { echo "Tiny10 ISO has no UEFI El Torito boot entry; refusing to start an unbootable guest." >&2; exit 1; }
+          if [[ -n "$EXPECTED_SHA256" ]]; then
+            echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
+          fi
+
+          echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/tiny10.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Create unattended Windows setup media
+        if: github.event_name == 'push' || inputs.mode == 'build'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/answer"
+          WIN_PASS="$(openssl rand -hex 16)"
+          cat > "$RUNNER_TEMP/answer/autounattend.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <unattend xmlns="urn:schemas-microsoft-com:unattend">
+            <settings pass="windowsPE">
+              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
+              </component>
+              <component name="Microsoft-Windows-Setup" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>100</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
+                <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>2</PartitionID></InstallTo></OSImage></ImageInstall>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Runner</FullName><Organization>Temporary CI</Organization><ProductKey><Key>M7XTQ-FN8P6-TTKYV-9D4CC-J462D</Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
+              </component>
+            </settings>
+            <settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>TINY10-CI</ComputerName><TimeZone>UTC</TimeZone></component></settings>
+            <settings pass="oobeSystem">
+              <component name="Microsoft-Windows-International-Core" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+                <OOBE><HideEULAPage>true</HideEULAPage><NetworkLocation>Work</NetworkLocation><ProtectYourPC>1</ProtectYourPC></OOBE>
+                <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>runner</Name><Group>Administrators</Group><Password><Value>__WIN_PASS__</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+                <AutoLogon><Username>runner</Username><Password><Value>__WIN_PASS__</Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>2</LogonCount></AutoLogon>
+              </component>
+            </settings>
+          </unattend>
+          XML
+          sed -i "s/__WIN_PASS__/$WIN_PASS/g" "$RUNNER_TEMP/answer/autounattend.xml"
+          xmllint --noout "$RUNNER_TEMP/answer/autounattend.xml"
+          # Do not rewrite Tiny10.iso: its hidden El Torito EFI boot image must remain byte-for-byte intact.
+          # Windows Setup discovers autounattend.xml on removable FAT media, so attach it as a USB disk.
+          truncate -s 64M "$RUNNER_TEMP/autounattend.img"
+          mkfs.vfat -F 16 -n UNATTEND "$RUNNER_TEMP/autounattend.img"
+          mcopy -i "$RUNNER_TEMP/autounattend.img" "$RUNNER_TEMP/answer/autounattend.xml" ::/autounattend.xml
+          mdir -i "$RUNNER_TEMP/autounattend.img" :: | grep -qi autounattend.xml
+          qemu-img create -f qcow2 "$RUNNER_TEMP/tiny10.qcow2" 40G
+      - name: Run Tiny10 (Windows 10) VM
+        timeout-minutes: 305
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_MINUTES" =~ ^[0-9]+$ ]] && (( RUN_MINUTES >= 1 && RUN_MINUTES <= 300 ))
+          ACCEL=tcg,thread=multi
+          ACCEL_LABEL="TCG (multi-threaded)"
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && grep -qm1 -E 'vmx|svm' /proc/cpuinfo; then
+            ACCEL=kvm
+            ACCEL_LABEL=KVM
+          fi
+          echo "QEMU accelerator: $ACCEL_LABEL" | tee -a "$GITHUB_STEP_SUMMARY"
+          SERIAL_LOG="$RUNNER_TEMP/tiny10-serial.log"
+          QEMU_DEBUG_LOG="$RUNNER_TEMP/qemu-debug.log"
+          SCREEN="$RUNNER_TEMP/tiny10-guest-screen.ppm"
+          OCR="$RUNNER_TEMP/tiny10-guest-screen-ocr.txt"
+          MONITOR_HOST=127.0.0.1
+          MONITOR_PORT=4444
+          PIDFILE="$RUNNER_TEMP/qemu.pid"
+          : > "$SERIAL_LOG"; : > "$QEMU_DEBUG_LOG"
+          monitor_command() { printf '%s\n' "$1" | socat -T 5 - TCP:"$MONITOR_HOST":"$MONITOR_PORT"; }
+          monitor_ready() { monitor_command "info status" >/dev/null 2>&1; }
+          capture_guest_screen() {
+            if monitor_ready; then
+              monitor_command "info status" || true
+              monitor_command "screendump $SCREEN" || true
+              if [[ -s "$SCREEN" ]]; then
+                timeout --signal=TERM --kill-after=5s 20s tesseract "$SCREEN" "$RUNNER_TEMP/tiny10-guest-screen" 2>/dev/null || echo "Guest OCR skipped (timeout or OCR error)."
+                if [[ -f "$OCR" ]]; then
+                  echo "::group::Guest display OCR"
+                  cat "$OCR"
+                  echo "::endgroup::"
+                fi
+              fi
+            fi
+            return 0
+          }
+          diagnostic_dump() {
+            echo "::group::VM serial console"; tail -n 160 "$SERIAL_LOG" 2>/dev/null || true; echo "::endgroup::"
+            echo "::group::QEMU guest-error log"; tail -n 160 "$QEMU_DEBUG_LOG" 2>/dev/null || true; echo "::endgroup::"
+            if monitor_ready; then monitor_command "info status" || true; monitor_command "info block" || true; fi
+            capture_guest_screen
+          }
+          cleanup_vm() {
+            if [[ -n "${TUNNEL_PID:-}" ]]; then kill "$TUNNEL_PID" 2>/dev/null || true; fi
+            if docker inspect windows-tiny10-vm >/dev/null 2>&1; then
+              monitor_command "system_powerdown" >/dev/null 2>&1 || true
+              for _ in $(seq 1 90); do
+                [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" == "true" ]] || break
+                sleep 1
+              done
+              docker stop --time 10 windows-tiny10-vm >/dev/null 2>&1 || true
+              docker rm -f windows-tiny10-vm >/dev/null 2>&1 || true
+            fi
+            diagnostic_dump
+          }
+          trap cleanup_vm EXIT
+          QEMU_ARGS=(-name tiny10-windows -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
+            -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
+            -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
+            -monitor "tcp:$MONITOR_HOST:$MONITOR_PORT,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
+            -netdev user,id=n1 -device e1000,netdev=n1)
+          if [[ "$VM_MODE" == "build" ]]; then
+            echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
+              QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
+              -usb
+            -drive "if=none,id=answer,format=raw,file=$RUNNER_TEMP/autounattend.img"
+            -device usb-storage,drive=answer,removable=on
+            -boot once=d,order=c)
+          else QEMU_ARGS+=(-boot order=c); fi
+          echo "Starting Windows QEMU guest inside Docker..."
+          DOCKER_ARGS=(--detach --name windows-tiny10-vm --network host --volume "$RUNNER_TEMP:$RUNNER_TEMP")
+          if [[ -r /dev/kvm && -w /dev/kvm ]]; then DOCKER_ARGS+=(--device /dev/kvm --privileged); fi
+          docker run "${DOCKER_ARGS[@]}" windows-qemu-runner:latest "${QEMU_ARGS[@]}"
+          docker inspect windows-tiny10-vm --format 'Docker container {{.Id}} running={{.State.Running}}'
+          for _ in $(seq 1 30); do
+            monitor_ready && break
+            sleep 1
+          done
+          monitor_ready || { echo "QEMU monitor did not become reachable on 127.0.0.1:4444" >&2; docker logs windows-tiny10-vm || true; exit 1; }
+          echo "QEMU monitor reachable; guest status:"
+          monitor_command "info status"
+          # Browser access is protected by HTTP Basic Auth; derive a dedicated password
+          # from the repository-only encryption secret without printing the secret.
+          if [[ -z "$VM_ENCRYPTION_KEY" ]]; then echo "Missing repository secret WINDOWS_VM_ENCRYPTION_KEY; refusing to expose the temporary desktop with a predictable password." >&2; exit 1; fi
+          NOVNC_PASSWORD="$(printf '%s' "${VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32)"
+          test -n "$NOVNC_PASSWORD"
+          echo "::add-mask::$NOVNC_PASSWORD"
+          git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
+          git clone --depth 1 https://github.com/novnc/websockify "$RUNNER_TEMP/noVNC/utils/websockify"
+          ln -s "$RUNNER_TEMP/noVNC/vnc.html" "$RUNNER_TEMP/noVNC/index.html"
+          "$RUNNER_TEMP/noVNC/utils/novnc_proxy" --vnc 127.0.0.1:5900 --listen 127.0.0.1:6080 > "$RUNNER_TEMP/novnc.log" 2>&1 &
+          printf 'runner:%s\n' "$(openssl passwd -apr1 "$NOVNC_PASSWORD")" | sudo tee /etc/nginx/.htpasswd >/dev/null
+          sudo chmod 640 /etc/nginx/.htpasswd
+          sudo tee /etc/nginx/sites-available/windows-novnc >/dev/null <<'NGINX'
+          server {
+            listen 127.0.0.1:6081;
+            server_name _;
+            location / {
+              auth_basic "Tiny10 Windows VM";
+              auth_basic_user_file /etc/nginx/.htpasswd;
+              proxy_pass http://127.0.0.1:6080;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $host;
+            }
+          }
+          NGINX
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo ln -s /etc/nginx/sites-available/windows-novnc /etc/nginx/sites-enabled/windows-novnc
+          sudo nginx -t
+          sudo systemctl restart nginx
+          # A 401 is the expected healthy response: nginx must reject anonymous access.
+          AUTH_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:6081/)"
+          [[ "$AUTH_STATUS" == "401" ]] || { echo "Authenticated noVNC proxy health check failed (HTTP $AUTH_STATUS)"; exit 1; }
+          CLOUDFLARED_VERSION=2026.12.2
+          CLOUDFLARED_URL="https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64"
+          curl --fail --show-error --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/cloudflared" "$CLOUDFLARED_URL"
+          test "$(file -b "$RUNNER_TEMP/cloudflared" | cut -d' ' -f1)" = ELF
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:6081 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          for _ in $(seq 1 60); do
+            NOVNC_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [[ -n "$NOVNC_URL" ]] && break
+            kill -0 "$TUNNEL_PID" 2>/dev/null || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+            sleep 2
+          done
+          [[ -n "${NOVNC_URL:-}" ]] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Cloudflare quick tunnel did not provide a URL"; exit 1; }
+          {
+            echo "## Windows 10 remote desktop"
+            echo "- noVNC: $NOVNC_URL/vnc.html"
+            echo "- Username: runner"
+            echo "- Password: derived locally from the repository secret WINDOWS_VM_ENCRYPTION_KEY:"
+            echo '  `printf "%s" "${WINDOWS_VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32`'
+            echo "- This temporary URL is valid only while this Actions job is running."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Authenticated noVNC is ready: $NOVNC_URL/vnc.html"
+          echo "Waiting up to 20 minutes for the Windows desktop; the five-minute session timer starts only after login."
+          BOOT_READY=false
+          for ((boot_elapsed=0; boot_elapsed<1200; boot_elapsed+=30)); do
+            if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "QEMU exited while Windows was booting." >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
+            capture_guest_screen
+            if grep -Eqi 'Recycle Bin|Type here to search|Search the web and Windows' "$OCR" 2>/dev/null; then BOOT_READY=true; break; fi
+            echo "Waiting for Windows desktop: ${boot_elapsed}s / 1200s"
+            sleep 30
+          done
+          if [[ "$BOOT_READY" != true ]]; then echo "Windows desktop was not detected within 20 minutes; refusing to consume the five-minute session window on an unfinished boot." >&2; diagnostic_dump; exit 1; fi
+          echo "Windows desktop detected. Five-minute access window starts now."
+          echo "Windows desktop detected; session runtime: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
+          for ((elapsed=0; elapsed<RUN_MINUTES*60; elapsed+=30)); do
+            if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "Dockerized QEMU exited at ${elapsed}s" >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
+            echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
+            echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
+            if (( elapsed % 60 == 0 )); then
+              capture_guest_screen
+              if (( elapsed >= 120 )) && grep -Eqi 'Boot failed|not a bootable disk|cannot boot from CD|CDROM: Cannot boot from CD|no bootable device|start pxe over|UEFI Interactive Shell|Shell>' "$OCR"; then
+                echo "Firmware could not boot the attached Windows ISO; stopping instead of burning the full VM runtime." >&2
+                diagnostic_dump
+                exit 1
+              fi
+              if (( elapsed >= 180 )) && grep -Eqi 'Language to install|Time and currency format|Keyboard or input method' "$OCR"; then
+                echo "Windows Setup is still waiting at the interactive language page; unattended answer file was not applied." >&2
+                diagnostic_dump
+                exit 1
+              fi
+            fi
+            sleep 30
+          done
+          echo "VM runtime window completed."
+          diagnostic_dump
+          kill "$TUNNEL_PID" 2>/dev/null || true
+          trap - EXIT
+          cleanup_vm
+          qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
+      - name: Verify Windows installation inside VM
+        if: github.event_name == 'push' || inputs.mode == 'build'
+        run: |
+          set -euo pipefail
+          sudo modprobe -r nbd 2>/dev/null || true
+          sudo modprobe nbd max_part=8
+          sudo qemu-nbd --connect=/dev/nbd0 --format=qcow2 "$RUNNER_TEMP/tiny10.qcow2"
+          cleanup() { sudo umount /mnt/win7 2>/dev/null || true; sudo qemu-nbd --disconnect /dev/nbd0 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo partprobe /dev/nbd0 || true
+          sudo partx --add /dev/nbd0 || true
+          sudo udevadm settle --timeout=15 || true
+          sudo mkdir -p /mnt/win7
+          mapfile -t partitions < <(lsblk -lnpo NAME,TYPE /dev/nbd0 | awk '$2 == "part" {print $1}')
+          if (( ${#partitions[@]} == 0 )); then
+            echo "No guest partitions were exposed by qemu-nbd; disk layout:" >&2
+            sudo fdisk -l /dev/nbd0 >&2 || true
+            sudo lsblk -f /dev/nbd0 >&2 || true
+            exit 1
+          fi
+          verified=false
+          for partition in "${partitions[@]}"; do
+            if ! sudo mount -t ntfs-3g -o ro "$partition" /mnt/win7 2>/dev/null; then
+              continue
+            fi
+            if test -s /mnt/win7/Windows/System32/winload.exe \
+              && test -s /mnt/win7/Windows/System32/ntoskrnl.exe; then
+              verified=true
+              break
+            fi
+            sudo umount /mnt/win7
+          done
+          if [[ "$verified" != true ]]; then
+            echo "No mounted partition contains the expected Windows boot files." >&2
+            sudo lsblk -f /dev/nbd0 >&2 || true
+            exit 1
+          fi
+          echo "Verified: Windows boot loader and kernel are present in the VM disk. Photoshop was not installed in this run." >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep VM image private
+        if: github.event_name == 'push' || inputs.mode == 'build'
+        run: |
+          echo "VM image publication is intentionally disabled: this repository is public and no private artifact destination is configured." >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiny10-windows-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/tiny10-serial.log
+            ${{ runner.temp }}/qemu-debug.log
+            ${{ runner.temp }}/tiny10-guest-screen.ppm
+            ${{ runner.temp }}/tiny10-guest-screen-ocr.txt
+            ${{ runner.temp }}/tiny10-boot-report.txt
+          if-no-files-found: warn
+          retention-days: 2
