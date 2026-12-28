@@ -1,5 +1,7 @@
 name: Tiny10 Windows 10 VM (standalone)
 on:
+  push:
+    branches: [fix/nbd-partition-scan]
   workflow_dispatch:
     inputs:
       mode:
@@ -31,7 +33,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VM_MODE: ${{ inputs.mode || 'build' }}
-      RUN_MINUTES: ${{ inputs.run_minutes || '30' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '180' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Checkout repository
