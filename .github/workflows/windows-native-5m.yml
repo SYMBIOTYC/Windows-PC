@@ -1,3 +1,4 @@
+# Auto-starts the maximum safe VNC window on push to main.
 name: Native Windows desktop — up to 350 minute session
 on:
   push:
@@ -57,8 +58,6 @@ jobs:
           if (-not $tcp.TcpTestSucceeded) { throw 'TightVNC did not open TCP 5900.' }
           'TightVNC service is running.' | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
-      # Keep both child processes in the same Actions step as the heartbeat.
-      # Actions kills orphaned descendants at every step boundary.
       - name: Start desktop, publish link, and keep session alive
         timeout-minutes: 355
         shell: pwsh
@@ -127,7 +126,6 @@ jobs:
           }
           if (-not $publicReady) { Get-Content $cfLog,$cfErr -ErrorAction SilentlyContinue; throw 'Public noVNC route did not become ready.' }
 
-          # Capture the runner's actual interactive Windows desktop while the session is live.
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
           $screen = [Windows.Forms.SystemInformation]::VirtualScreen
