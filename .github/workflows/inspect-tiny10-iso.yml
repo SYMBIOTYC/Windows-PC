@@ -15,7 +15,7 @@ jobs:
       - name: Install ISO inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorriso mtools
+          sudo apt-get install -y xorriso mtools wimtools
       - name: Download and inspect Tiny10 ISO
         run: |
           set -euo pipefail
@@ -23,6 +23,9 @@ jobs:
           curl --fail --location --retry 3 --retry-all-errors --output "$ISO" https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
           echo "7379dd7a3f87504b089163bc8018e0b8ea66e7b70b9b8550587bc961d045b30a  $ISO" | sha256sum --check -
           xorriso -indev "$ISO" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/boot-report.txt"
+          xorriso -osirrox on -indev "$ISO" -extract /sources/install.wim "$RUNNER_TEMP/install.wim"
+          wimlib-imagex info "$RUNNER_TEMP/install.wim" --xml > "$RUNNER_TEMP/install-wim-info.xml"
+          wimlib-imagex info "$RUNNER_TEMP/install.wim" | tee "$RUNNER_TEMP/install-wim-info.txt"
           read -r EFI_LBA EFI_LOAD < <(awk '$1=="El" && $2=="Torito" && $3=="boot" && $4=="img" && $7=="UEFI" {print $13, $12}' "$RUNNER_TEMP/boot-report.txt")
           test -n "$EFI_LBA" && test -n "$EFI_LOAD"
           EFI_BLOCKS=$(( (EFI_LOAD * 512 + 2047) / 2048 ))
@@ -42,6 +45,8 @@ jobs:
           name: tiny10-iso-boot-diagnostics-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/boot-report.txt
+            ${{ runner.temp }}/install-wim-info.xml
+            ${{ runner.temp }}/install-wim-info.txt
             ${{ runner.temp }}/efi-boot.img
             ${{ runner.temp }}/efi-image-type.txt
             ${{ runner.temp }}/efi-files.txt
