@@ -60,28 +60,7 @@ jobs:
           if [[ -n "$EXPECTED_SHA256" ]]; then
             echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
           fi
-          cat > "$RUNNER_TEMP/media/software/Install-Photoshop.ps1" <<'PS'
-          $ErrorActionPreference = 'Stop'
-          $media = Get-WmiObject Win32_LogicalDisk | Where-Object { $_.VolumeName -eq 'SOFTWARE' } | Select-Object -First 1
-          if (-not $media) { throw 'SOFTWARE media not found' }
-          $source = Join-Path $media.DeviceID 'PhotoshopCS6Portable'
-          $target = 'C:\PhotoshopCS6Portable'
-          New-Item -ItemType Directory -Force -Path $target | Out-Null
-          Copy-Item -Path (Join-Path $source '*') -Destination $target -Recurse -Force
-          $exe = Join-Path $target 'App\PhotoshopCS6_x64\Photoshop.exe'
-          if (-not (Test-Path $exe)) { throw 'Photoshop.exe was not copied to the VM' }
-          $startup = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup'
-          New-Item -ItemType Directory -Force -Path $startup | Out-Null
-          $shell = New-Object -ComObject WScript.Shell
-          $shortcut = $shell.CreateShortcut((Join-Path $startup 'Photoshop CS6.lnk'))
-          $shortcut.TargetPath = $exe
-          $shortcut.WorkingDirectory = Split-Path $exe
-          $shortcut.Save()
-          'PHOTOSHOP_CS6_FILES_INSTALLED' | Set-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt'
-          Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
-          Start-Sleep -Seconds 45
-          if (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_RUNNING' } else { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_NOT_RUNNING' }
-          PS
+
           echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/tiny10.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Create unattended Windows setup media
         if: github.event_name == 'push' || inputs.mode == 'build'
