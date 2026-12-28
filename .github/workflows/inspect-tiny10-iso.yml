@@ -1,8 +1,7 @@
-name: Inspect Tiny10 ISO boot media
+name: Inspect Tiny10 installation media
 
 on:
-  push:
-    branches: [fix/nbd-partition-scan]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,82 +14,36 @@ jobs:
       - name: Install ISO inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorriso mtools wimtools
-      - name: Download and inspect Tiny10 ISO
+          sudo apt-get install -y xorriso wimtools
+      - name: Inspect ISO and Windows edition
+        shell: bash
         run: |
           set -euo pipefail
           ISO="$RUNNER_TEMP/Tiny10.iso"
           curl --fail --location --retry 3 --retry-all-errors --output "$ISO" https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
           echo "7379dd7a3f87504b089163bc8018e0b8ea66e7b70b9b8550587bc961d045b30a  $ISO" | sha256sum --check -
           xorriso -indev "$ISO" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/boot-report.txt"
-          xorriso -indev "$ISO" -find / -type f -name 'install*' -print | tee "$RUNNER_TEMP/sources-list.txt"
-          IMAGE_PATH="$(grep -iE '/install\\.(wim|esd)
-          test -n "$IMAGE_PATH"
-          IMAGE_NAME="${IMAGE_PATH##*/}"
-          xorriso -osirrox on -indev "$ISO" -extract "$IMAGE_PATH" "$RUNNER_TEMP/$IMAGE_NAME"
-          wimlib-imagex info "$RUNNER_TEMP/$IMAGE_NAME" --xml > "$RUNNER_TEMP/install-wim-info.xml"
-          wimlib-imagex info "$RUNNER_TEMP/$IMAGE_NAME" | tee "$RUNNER_TEMP/install-wim-info.txt"
-          read -r EFI_LBA EFI_LOAD < <(awk '$1=="El" && $2=="Torito" && $3=="boot" && $4=="img" && $7=="UEFI" {print $13, $12}' "$RUNNER_TEMP/boot-report.txt")
-          test -n "$EFI_LBA" && test -n "$EFI_LOAD"
-          EFI_BLOCKS=$(( (EFI_LOAD * 512 + 2047) / 2048 ))
-          dd if="$ISO" of="$RUNNER_TEMP/efi-boot.img" bs=2048 skip="$EFI_LBA" count="$EFI_BLOCKS" status=none
-          file "$RUNNER_TEMP/efi-boot.img" | tee "$RUNNER_TEMP/efi-image-type.txt"
-          mdir -i "$RUNNER_TEMP/efi-boot.img" -s :: 2>&1 | tee "$RUNNER_TEMP/efi-files.txt"
-          mdir -i "$RUNNER_TEMP/efi-boot.img" ::/EFI/BOOT 2>&1 | tee "$RUNNER_TEMP/efi-boot-directory.txt" || true
-          if mcopy -i "$RUNNER_TEMP/efi-boot.img" ::/EFI/BOOT/BOOTX64.EFI "$RUNNER_TEMP/BOOTX64.EFI" 2>/dev/null; then
-            file "$RUNNER_TEMP/BOOTX64.EFI" >> "$RUNNER_TEMP/efi-image-type.txt"
-          else
-            echo "EFI/BOOT/BOOTX64.EFI is absent from the El Torito EFI image." >> "$RUNNER_TEMP/efi-image-type.txt"
+          xorriso -indev "$ISO" -find / -type f -name '*.wim' -print > "$RUNNER_TEMP/wim-files.txt"
+          xorriso -indev "$ISO" -find / -type f -name '*.esd' -print > "$RUNNER_TEMP/esd-files.txt"
+          IMAGE_PATH="$(grep -m1 -E '^/.*\.(wim|esd)$' "$RUNNER_TEMP/wim-files.txt" "$RUNNER_TEMP/esd-files.txt" | sed -E 's/^[^:]+://' || true)"
+          if [[ -z "$IMAGE_PATH" ]]; then
+            echo "No install.wim or install.esd found in ISO." >&2
+            cat "$RUNNER_TEMP/wim-files.txt" "$RUNNER_TEMP/esd-files.txt"
+            exit 1
           fi
-      - name: Upload ISO boot diagnostics
+          xorriso -osirrox on -indev "$ISO" -extract "$IMAGE_PATH" "$RUNNER_TEMP/install-image"
+          wimlib-imagex info "$RUNNER_TEMP/install-image" | tee "$RUNNER_TEMP/install-image-info.txt"
+          wimlib-imagex info "$RUNNER_TEMP/install-image" --xml > "$RUNNER_TEMP/install-image-info.xml"
+      - name: Upload ISO diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tiny10-iso-boot-diagnostics-${{ github.run_id }}
+          name: tiny10-iso-inspection-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/boot-report.txt
-            ${{ runner.temp }}/sources-list.txt
-            ${{ runner.temp }}/install-wim-info.xml
-            ${{ runner.temp }}/install-wim-info.txt
-            ${{ runner.temp }}/efi-boot.img
-            ${{ runner.temp }}/efi-image-type.txt
-            ${{ runner.temp }}/efi-files.txt
-            ${{ runner.temp }}/efi-boot-directory.txt
-            ${{ runner.temp }}/BOOTX64.EFI
-          if-no-files-found: warn
-          retention-days: 2
- "$RUNNER_TEMP/sources-list.txt" | head -1 | sed -E 's/^[[:space:]]*//')"
-          test -n "$IMAGE_PATH"
-          IMAGE_NAME="${IMAGE_PATH##*/}"
-          xorriso -osirrox on -indev "$ISO" -extract "$IMAGE_PATH" "$RUNNER_TEMP/$IMAGE_NAME"
-          wimlib-imagex info "$RUNNER_TEMP/$IMAGE_NAME" --xml > "$RUNNER_TEMP/install-wim-info.xml"
-          wimlib-imagex info "$RUNNER_TEMP/$IMAGE_NAME" | tee "$RUNNER_TEMP/install-wim-info.txt"
-          read -r EFI_LBA EFI_LOAD < <(awk '$1=="El" && $2=="Torito" && $3=="boot" && $4=="img" && $7=="UEFI" {print $13, $12}' "$RUNNER_TEMP/boot-report.txt")
-          test -n "$EFI_LBA" && test -n "$EFI_LOAD"
-          EFI_BLOCKS=$(( (EFI_LOAD * 512 + 2047) / 2048 ))
-          dd if="$ISO" of="$RUNNER_TEMP/efi-boot.img" bs=2048 skip="$EFI_LBA" count="$EFI_BLOCKS" status=none
-          file "$RUNNER_TEMP/efi-boot.img" | tee "$RUNNER_TEMP/efi-image-type.txt"
-          mdir -i "$RUNNER_TEMP/efi-boot.img" -s :: 2>&1 | tee "$RUNNER_TEMP/efi-files.txt"
-          mdir -i "$RUNNER_TEMP/efi-boot.img" ::/EFI/BOOT 2>&1 | tee "$RUNNER_TEMP/efi-boot-directory.txt" || true
-          if mcopy -i "$RUNNER_TEMP/efi-boot.img" ::/EFI/BOOT/BOOTX64.EFI "$RUNNER_TEMP/BOOTX64.EFI" 2>/dev/null; then
-            file "$RUNNER_TEMP/BOOTX64.EFI" >> "$RUNNER_TEMP/efi-image-type.txt"
-          else
-            echo "EFI/BOOT/BOOTX64.EFI is absent from the El Torito EFI image." >> "$RUNNER_TEMP/efi-image-type.txt"
-          fi
-      - name: Upload ISO boot diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tiny10-iso-boot-diagnostics-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/boot-report.txt
-            ${{ runner.temp }}/sources-list.txt
-            ${{ runner.temp }}/install-wim-info.xml
-            ${{ runner.temp }}/install-wim-info.txt
-            ${{ runner.temp }}/efi-boot.img
-            ${{ runner.temp }}/efi-image-type.txt
-            ${{ runner.temp }}/efi-files.txt
-            ${{ runner.temp }}/efi-boot-directory.txt
-            ${{ runner.temp }}/BOOTX64.EFI
+            ${{ runner.temp }}/wim-files.txt
+            ${{ runner.temp }}/esd-files.txt
+            ${{ runner.temp }}/install-image-info.txt
+            ${{ runner.temp }}/install-image-info.xml
           if-no-files-found: warn
           retention-days: 2
