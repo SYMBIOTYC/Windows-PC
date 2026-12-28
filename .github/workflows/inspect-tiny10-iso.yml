@@ -1,0 +1,53 @@
+name: Inspect Tiny10 installation media
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install ISO inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso wimtools
+      - name: Inspect ISO and Windows edition
+        shell: bash
+        run: |
+          set -euo pipefail
+          ISO="$RUNNER_TEMP/Tiny10.iso"
+          MOUNT="$RUNNER_TEMP/iso-mount"
+          mkdir -p "$MOUNT"
+          curl --fail --location --retry 3 --retry-all-errors --output "$ISO" https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
+          echo "7379dd7a3f87504b089163bc8018e0b8ea66e7b70b9b8550587bc961d045b30a  $ISO" | sha256sum --check -
+          xorriso -indev "$ISO" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/boot-report.txt"
+          sudo mount -o loop,ro "$ISO" "$MOUNT"
+          trap 'sudo umount "$MOUNT" 2>/dev/null || true' EXIT
+          find "$MOUNT" -type f \( -iname '*.wim' -o -iname '*.esd' \) -print | tee "$RUNNER_TEMP/wim-files.txt"
+          IMAGE_PATH="$(find "$MOUNT" -type f \( -iname 'install.wim' -o -iname 'install.esd' \) -print -quit)"
+          if [[ -z "$IMAGE_PATH" ]]; then
+            echo "No install.wim or install.esd found in mounted ISO." >&2
+            cat "$RUNNER_TEMP/wim-files.txt"
+            exit 1
+          fi
+          cp --reflink=auto "$IMAGE_PATH" "$RUNNER_TEMP/install-image"
+          sudo umount "$MOUNT"
+          trap - EXIT
+          wimlib-imagex info "$RUNNER_TEMP/install-image" | tee "$RUNNER_TEMP/install-image-info.txt"
+          wimlib-imagex info "$RUNNER_TEMP/install-image" --xml > "$RUNNER_TEMP/install-image-info.xml"
+      - name: Upload ISO diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiny10-iso-inspection-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/boot-report.txt
+            ${{ runner.temp }}/wim-files.txt
+            ${{ runner.temp }}/install-image-info.txt
+            ${{ runner.temp }}/install-image-info.xml
+          if-no-files-found: warn
+          retention-days: 2

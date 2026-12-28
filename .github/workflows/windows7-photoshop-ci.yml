@@ -1,5 +1,10 @@
-name: Tiny10 (Windows 10) + Photoshop CS6 VM
+name: Tiny10 Windows 10 VM (standalone)
 on:
+  push:
+    branches: [fix/nbd-partition-scan]
+    paths:
+      - '.github/workflows/windows7-photoshop-ci.yml'
+      - 'Dockerfile.windows-qemu'
   workflow_dispatch:
     inputs:
       mode:
@@ -12,16 +17,16 @@ on:
       run_minutes:
         description: VM runtime (1-300 minutes)
         required: true
-        default: "30"
+        default: "5"
         type: string
       windows_iso_sha256:
-        description: Optional Tiny10 ISO SHA-256
+        description: Tiny10 ISO SHA-256 (Windows 10 Enterprise LTSC 2019 x86)
         required: false
         type: string
 permissions:
   contents: write
 concurrency:
-  group: windows-pc-tiny10-photoshop
+  group: windows-pc-tiny10-5m
   cancel-in-progress: false
 jobs:
   tiny10-vm:
@@ -31,7 +36,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VM_MODE: ${{ inputs.mode || 'build' }}
-      RUN_MINUTES: ${{ inputs.run_minutes || '30' }}
+      RUN_MINUTES: ${{ inputs.run_minutes || '5' }}
       VM_ENCRYPTION_KEY: ${{ secrets.WINDOWS_VM_ENCRYPTION_KEY }}
     steps:
       - name: Checkout repository
@@ -39,59 +44,29 @@ jobs:
       - name: Install VM and image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-utils genisoimage xorriso curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
+          sudo apt-get install -y qemu-utils genisoimage xorriso dosfstools mtools curl unzip gnupg ntfs-3g parted socat libxml2-utils tesseract-ocr git nginx apache2-utils
           docker version
           docker info
           sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
           docker run --rm windows-qemu-runner:latest --version
-      - name: Download Windows and prepare Photoshop media
+      - name: Download Windows installation media
         if: github.event_name == 'push' || inputs.mode == 'build'
         env:
           ISO_URL: https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
-          PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
-          PHOTOSHOP_AUTH: ${{ secrets.PHOTOSHOP_ZIP_AUTH }}
           EXPECTED_SHA256: ${{ inputs.windows_iso_sha256 }}
         run: |
           set -euo pipefail
           case "$ISO_URL" in https://*) ;; *) echo "Tiny10 ISO URL is invalid"; exit 1;; esac
-          case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or not HTTPS"; exit 1;; esac
-          test -n "$PHOTOSHOP_AUTH" || { echo "PHOTOSHOP_ZIP_AUTH secret is missing"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
           curl --fail --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/tiny10.iso" "$ISO_URL"
           isoinfo -d -i "$RUNNER_TEMP/tiny10.iso" > "$RUNNER_TEMP/tiny10-iso-info.txt"
           grep -qi "CD-ROM" "$RUNNER_TEMP/tiny10-iso-info.txt"
-          curl --fail --location --retry 3 --retry-all-errors --user "$PHOTOSHOP_AUTH" --output "$RUNNER_TEMP/photoshop-cs6-portable.zip" "$PHOTOSHOP_URL"
+          xorriso -indev "$RUNNER_TEMP/tiny10.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/tiny10-boot-report.txt"
+          grep -Eqi "BIOS" "$RUNNER_TEMP/tiny10-boot-report.txt" || { echo "Tiny10 ISO has no UEFI El Torito boot entry; refusing to start an unbootable guest." >&2; exit 1; }
           if [[ -n "$EXPECTED_SHA256" ]]; then
             echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
           fi
-          unzip -q "$RUNNER_TEMP/photoshop-cs6-portable.zip" -d "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
-          PHOTOSHOP_EXE="$RUNNER_TEMP/media/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
-          test -s "$PHOTOSHOP_EXE" || { echo "Expected Photoshop executable not found in supplied archive"; exit 1; }
-          cat > "$RUNNER_TEMP/media/software/Install-Photoshop.ps1" <<'PS'
-          $ErrorActionPreference = 'Stop'
-          $media = Get-WmiObject Win32_LogicalDisk | Where-Object { $_.VolumeName -eq 'SOFTWARE' } | Select-Object -First 1
-          if (-not $media) { throw 'SOFTWARE media not found' }
-          $source = Join-Path $media.DeviceID 'PhotoshopCS6Portable'
-          $target = 'C:\PhotoshopCS6Portable'
-          New-Item -ItemType Directory -Force -Path $target | Out-Null
-          Copy-Item -Path (Join-Path $source '*') -Destination $target -Recurse -Force
-          $exe = Join-Path $target 'App\PhotoshopCS6_x64\Photoshop.exe'
-          if (-not (Test-Path $exe)) { throw 'Photoshop.exe was not copied to the VM' }
-          $startup = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup'
-          New-Item -ItemType Directory -Force -Path $startup | Out-Null
-          $shell = New-Object -ComObject WScript.Shell
-          $shortcut = $shell.CreateShortcut((Join-Path $startup 'Photoshop CS6.lnk'))
-          $shortcut.TargetPath = $exe
-          $shortcut.WorkingDirectory = Split-Path $exe
-          $shortcut.Save()
-          'PHOTOSHOP_CS6_FILES_INSTALLED' | Set-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt'
-          Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe)
-          Start-Sleep -Seconds 45
-          if (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_RUNNING' } else { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_NOT_RUNNING' }
-          PS
-          genisoimage -quiet -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/media/software"
+
           echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/tiny10.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          echo "PHOTOSHOP_ZIP_SHA256=$(sha256sum "$RUNNER_TEMP/photoshop-cs6-portable.zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Create unattended Windows setup media
         if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
@@ -102,36 +77,34 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <unattend xmlns="urn:schemas-microsoft-com:unattend">
             <settings pass="windowsPE">
-              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+              <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale>
               </component>
-              <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+              <component name="Microsoft-Windows-Setup" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
                 <DiskConfiguration><Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk><CreatePartitions><CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>100</Size></CreatePartition><CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition></CreatePartitions><ModifyPartitions><ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition><ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition></ModifyPartitions></Disk></DiskConfiguration>
                 <ImageInstall><OSImage><InstallTo><DiskID>0</DiskID><PartitionID>2</PartitionID></InstallTo></OSImage></ImageInstall>
-                <UserData><AcceptEula>true</AcceptEula><FullName>Runner</FullName><Organization>Temporary CI</Organization></UserData>
+                <UserData><AcceptEula>true</AcceptEula><FullName>Runner</FullName><Organization>Temporary CI</Organization><ProductKey><Key>M7XTQ-FN8P6-TTKYV-9D4CC-J462D</Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
               </component>
             </settings>
-            <settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>TINY10-CI</ComputerName><TimeZone>UTC</TimeZone></component></settings>
+            <settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>TINY10-CI</ComputerName><TimeZone>UTC</TimeZone></component></settings>
             <settings pass="oobeSystem">
-              <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
-              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+              <component name="Microsoft-Windows-International-Core" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+              <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="x86" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
                 <OOBE><HideEULAPage>true</HideEULAPage><NetworkLocation>Work</NetworkLocation><ProtectYourPC>1</ProtectYourPC></OOBE>
                 <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>runner</Name><Group>Administrators</Group><Password><Value>__WIN_PASS__</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
                 <AutoLogon><Username>runner</Username><Password><Value>__WIN_PASS__</Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>2</LogonCount></AutoLogon>
-                <FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Install supplied Photoshop CS6 files</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d=Get-WmiObject Win32_LogicalDisk | Where-Object { $_.VolumeName -eq 'SOFTWARE' } | Select-Object -First 1; if($d){ &amp; ($d.DeviceID + '\Install-Photoshop.ps1') }"</CommandLine></SynchronousCommand></FirstLogonCommands>
               </component>
             </settings>
           </unattend>
           XML
           sed -i "s/__WIN_PASS__/$WIN_PASS/g" "$RUNNER_TEMP/answer/autounattend.xml"
           xmllint --noout "$RUNNER_TEMP/answer/autounattend.xml"
-          # Embed the answer file into the Windows ISO: a separate DVD was not detected by Setup.
-          # Keep Tiny10's existing hidden BIOS/EFI boot images intact; replay cannot
-          # reconstruct the hidden EFI image because it is not an ISO filesystem file.
-          xorriso -abort_on FAILURE -indev "$RUNNER_TEMP/tiny10.iso" -outdev "$RUNNER_TEMP/tiny10-unattended.iso" -map "$RUNNER_TEMP/answer/autounattend.xml" /autounattend.xml -boot_image any keep
-          xorriso -osirrox on -indev "$RUNNER_TEMP/tiny10-unattended.iso" -extract /autounattend.xml "$RUNNER_TEMP/autounattend-iso-check.xml"
-          cmp "$RUNNER_TEMP/answer/autounattend.xml" "$RUNNER_TEMP/autounattend-iso-check.xml"
-          mv "$RUNNER_TEMP/tiny10-unattended.iso" "$RUNNER_TEMP/tiny10.iso"
+          # Do not rewrite Tiny10.iso: its hidden El Torito EFI boot image must remain byte-for-byte intact.
+          # Windows Setup discovers autounattend.xml on removable FAT media, so attach it as a USB disk.
+          truncate -s 64M "$RUNNER_TEMP/autounattend.img"
+          mkfs.vfat -F 16 -n UNATTEND "$RUNNER_TEMP/autounattend.img"
+          mcopy -i "$RUNNER_TEMP/autounattend.img" "$RUNNER_TEMP/answer/autounattend.xml" ::/autounattend.xml
+          mdir -i "$RUNNER_TEMP/autounattend.img" :: | grep -qi autounattend.xml
           qemu-img create -f qcow2 "$RUNNER_TEMP/tiny10.qcow2" 40G
       - name: Run Tiny10 (Windows 10) VM
         timeout-minutes: 305
@@ -191,16 +164,18 @@ jobs:
             diagnostic_dump
           }
           trap cleanup_vm EXIT
-          QEMU_ARGS=(-name windows10-photoshop -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
+          QEMU_ARGS=(-name tiny10-windows -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
             -monitor "tcp:$MONITOR_HOST:$MONITOR_PORT,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
             -netdev user,id=n1 -device e1000,netdev=n1)
           if [[ "$VM_MODE" == "build" ]]; then
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
-            echo "Photoshop archive SHA-256: $PHOTOSHOP_ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
-            QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
-              -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on" -boot order=d,once=c)
+              QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
+              -usb
+            -drive "if=none,id=answer,format=raw,file=$RUNNER_TEMP/autounattend.img"
+            -device usb-storage,drive=answer,removable=on
+            -boot once=d,order=c)
           else QEMU_ARGS+=(-boot order=c); fi
           echo "Starting Windows QEMU guest inside Docker..."
           DOCKER_ARGS=(--detach --name windows-tiny10-vm --network host --volume "$RUNNER_TEMP:$RUNNER_TEMP")
@@ -216,6 +191,7 @@ jobs:
           monitor_command "info status"
           # Browser access is protected by HTTP Basic Auth; derive a dedicated password
           # from the repository-only encryption secret without printing the secret.
+          if [[ -z "$VM_ENCRYPTION_KEY" ]]; then echo "Missing repository secret WINDOWS_VM_ENCRYPTION_KEY; refusing to expose the temporary desktop with a predictable password." >&2; exit 1; fi
           NOVNC_PASSWORD="$(printf '%s' "${VM_ENCRYPTION_KEY}:windows-pc-novnc-v1" | sha256sum | cut -c1-32)"
           test -n "$NOVNC_PASSWORD"
           echo "::add-mask::$NOVNC_PASSWORD"
@@ -230,7 +206,7 @@ jobs:
             listen 127.0.0.1:6081;
             server_name _;
             location / {
-              auth_basic "Windows Photoshop VM";
+              auth_basic "Tiny10 Windows VM";
               auth_basic_user_file /etc/nginx/.htpasswd;
               proxy_pass http://127.0.0.1:6080;
               proxy_http_version 1.1;
@@ -262,7 +238,7 @@ jobs:
           done
           [[ -n "${NOVNC_URL:-}" ]] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Cloudflare quick tunnel did not provide a URL"; exit 1; }
           {
-            echo "## Windows 10 + Photoshop remote desktop"
+            echo "## Windows 10 remote desktop"
             echo "- noVNC: $NOVNC_URL/vnc.html"
             echo "- Username: runner"
             echo "- Password: derived locally from the repository secret WINDOWS_VM_ENCRYPTION_KEY:"
@@ -270,14 +246,29 @@ jobs:
             echo "- This temporary URL is valid only while this Actions job is running."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Authenticated noVNC is ready: $NOVNC_URL/vnc.html"
-          echo "VM started; runtime limit: $RUN_MINUTES minutes."
-          echo "VM started; runtime limit: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
+          echo "Waiting up to 20 minutes for the Windows desktop; the five-minute session timer starts only after login."
+          BOOT_READY=false
+          for ((boot_elapsed=0; boot_elapsed<1200; boot_elapsed+=30)); do
+            if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "QEMU exited while Windows was booting." >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
+            capture_guest_screen
+            if grep -Eqi 'Recycle Bin|Type here to search|Search the web and Windows' "$OCR" 2>/dev/null; then BOOT_READY=true; break; fi
+            echo "Waiting for Windows desktop: ${boot_elapsed}s / 1200s"
+            sleep 30
+          done
+          if [[ "$BOOT_READY" != true ]]; then echo "Windows desktop was not detected within 20 minutes; refusing to consume the five-minute session window on an unfinished boot." >&2; diagnostic_dump; exit 1; fi
+          echo "Windows desktop detected. Five-minute access window starts now."
+          echo "Windows desktop detected; session runtime: $RUN_MINUTES minutes." >> "$GITHUB_STEP_SUMMARY"
           for ((elapsed=0; elapsed<RUN_MINUTES*60; elapsed+=30)); do
             if [[ "$(docker inspect -f '{{.State.Running}}' windows-tiny10-vm 2>/dev/null || true)" != "true" ]]; then echo "Dockerized QEMU exited at ${elapsed}s" >&2; docker logs windows-tiny10-vm || true; diagnostic_dump; exit 1; fi
             echo "VM heartbeat: ${elapsed}s / $((RUN_MINUTES*60))s"
             echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
             if (( elapsed % 60 == 0 )); then
               capture_guest_screen
+              if (( elapsed >= 120 )) && grep -Eqi 'Boot failed|not a bootable disk|cannot boot from CD|CDROM: Cannot boot from CD|no bootable device|start pxe over|UEFI Interactive Shell|Shell>' "$OCR"; then
+                echo "Firmware could not boot the attached Windows ISO; stopping instead of burning the full VM runtime." >&2
+                diagnostic_dump
+                exit 1
+              fi
               if (( elapsed >= 180 )) && grep -Eqi 'Language to install|Time and currency format|Keyboard or input method' "$OCR"; then
                 echo "Windows Setup is still waiting at the interactive language page; unattended answer file was not applied." >&2
                 diagnostic_dump
@@ -292,23 +283,44 @@ jobs:
           trap - EXIT
           cleanup_vm
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
-      - name: Verify Windows and Photoshop files inside VM
+      - name: Verify Windows installation inside VM
         if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
           set -euo pipefail
+          sudo modprobe -r nbd 2>/dev/null || true
           sudo modprobe nbd max_part=8
-          sudo qemu-nbd --connect=/dev/nbd0 "$RUNNER_TEMP/tiny10.qcow2"
+          sudo qemu-nbd --connect=/dev/nbd0 --format=qcow2 "$RUNNER_TEMP/tiny10.qcow2"
           cleanup() { sudo umount /mnt/win7 2>/dev/null || true; sudo qemu-nbd --disconnect /dev/nbd0 2>/dev/null || true; }
           trap cleanup EXIT
-          sudo partprobe /dev/nbd0
-          sleep 3
+          sudo partprobe /dev/nbd0 || true
+          sudo partx --add /dev/nbd0 || true
+          sudo udevadm settle --timeout=15 || true
           sudo mkdir -p /mnt/win7
-          sudo mount -t ntfs-3g -o ro /dev/nbd0p2 /mnt/win7
-          test -s /mnt/win7/Windows/System32/winload.exe
-          test -s '/mnt/win7/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe'
-          grep -q 'PHOTOSHOP_CS6_FILES_INSTALLED' /mnt/win7/Photoshop-CS6-install-status.txt
-          grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt
-          echo "Verified: Tiny10 (Windows 10) boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
+          mapfile -t partitions < <(lsblk -lnpo NAME,TYPE /dev/nbd0 | awk '$2 == "part" {print $1}')
+          if (( ${#partitions[@]} == 0 )); then
+            echo "No guest partitions were exposed by qemu-nbd; disk layout:" >&2
+            sudo fdisk -l /dev/nbd0 >&2 || true
+            sudo lsblk -f /dev/nbd0 >&2 || true
+            exit 1
+          fi
+          verified=false
+          for partition in "${partitions[@]}"; do
+            if ! sudo mount -t ntfs-3g -o ro "$partition" /mnt/win7 2>/dev/null; then
+              continue
+            fi
+            if test -s /mnt/win7/Windows/System32/winload.exe \
+              && test -s /mnt/win7/Windows/System32/ntoskrnl.exe; then
+              verified=true
+              break
+            fi
+            sudo umount /mnt/win7
+          done
+          if [[ "$verified" != true ]]; then
+            echo "No mounted partition contains the expected Windows boot files." >&2
+            sudo lsblk -f /dev/nbd0 >&2 || true
+            exit 1
+          fi
+          echo "Verified: Windows boot loader and kernel are present in the VM disk. Photoshop was not installed in this run." >> "$GITHUB_STEP_SUMMARY"
       - name: Keep VM image private
         if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
@@ -317,11 +329,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tiny10-photoshop-diagnostics-${{ github.run_id }}
+          name: tiny10-windows-diagnostics-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/tiny10-serial.log
             ${{ runner.temp }}/qemu-debug.log
             ${{ runner.temp }}/tiny10-guest-screen.ppm
             ${{ runner.temp }}/tiny10-guest-screen-ocr.txt
+            ${{ runner.temp }}/tiny10-boot-report.txt
           if-no-files-found: warn
           retention-days: 2
