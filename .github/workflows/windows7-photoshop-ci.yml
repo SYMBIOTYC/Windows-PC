@@ -1,4 +1,4 @@
-name: Tiny10 Windows 10 VM
+name: Tiny10 Windows 10 VM (standalone)
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: windows-pc-tiny10-photoshop
+  group: windows-pc-tiny10
   cancel-in-progress: false
 jobs:
   tiny10-vm:
@@ -159,7 +159,7 @@ jobs:
             diagnostic_dump
           }
           trap cleanup_vm EXIT
-          QEMU_ARGS=(-name windows10-photoshop -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
+          QEMU_ARGS=(-name tiny10-windows -machine pc -accel "$ACCEL" -cpu qemu64 -smp 4 -m 8192
             -drive "file=$RUNNER_TEMP/tiny10.qcow2,format=qcow2,if=ide"
             -vga std -display none -vnc 127.0.0.1:0 -serial "file:$SERIAL_LOG"
             -monitor "tcp:$MONITOR_HOST:$MONITOR_PORT,server,nowait" -D "$QEMU_DEBUG_LOG" -d guest_errors,cpu_reset
@@ -200,7 +200,7 @@ jobs:
             listen 127.0.0.1:6081;
             server_name _;
             location / {
-              auth_basic "Windows Photoshop VM";
+              auth_basic "Tiny10 Windows VM";
               auth_basic_user_file /etc/nginx/.htpasswd;
               proxy_pass http://127.0.0.1:6080;
               proxy_http_version 1.1;
@@ -313,7 +313,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tiny10-photoshop-diagnostics-${{ github.run_id }}
+          name: tiny10-windows-diagnostics-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/tiny10-serial.log
             ${{ runner.temp }}/qemu-debug.log
