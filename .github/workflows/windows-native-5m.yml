@@ -140,8 +140,9 @@ jobs:
           for ($elapsed=0; $elapsed -lt ($minutes * 60); $elapsed+=10) {
             if ((Get-Service tvnserver).Status -ne 'Running') { throw 'TightVNC service stopped unexpectedly.' }
             if (-not (Test-NetConnection 127.0.0.1 -Port 5900 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'VNC listener stopped unexpectedly.' }
-            if (-not (Test-NetConnection 127.0.0.1 -Port 6080 -WarningAction SilentlyContinue).TcpTestSucceeded) { throw 'noVNC web listener stopped unexpectedly.' }
             try {
+              $localProbe = Invoke-WebRequest -Uri 'http://127.0.0.1:6080/vnc.html' -UseBasicParsing -TimeoutSec 5
+              if ($localProbe.StatusCode -ne 200) { throw 'Local noVNC endpoint returned a non-200 response.' }
               $probe = Invoke-WebRequest -Uri "$publicUrl/vnc.html" -UseBasicParsing -TimeoutSec 8
               if ($probe.StatusCode -ne 200) { throw 'Cloudflare public route returned a non-200 response.' }
             } catch { throw "Cloudflare public route became unavailable: $($_.Exception.Message)" }
