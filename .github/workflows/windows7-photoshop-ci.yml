@@ -286,6 +286,11 @@ jobs:
             echo "--- Serial console tail ---"; tail -n 18 "$SERIAL_LOG" || true
             if (( elapsed % 60 == 0 )); then
               capture_guest_screen
+              if (( elapsed >= 120 )) && grep -Eqi 'Boot failed|not a bootable disk|cannot boot from CD|no bootable device|start pxe over' "$OCR"; then
+                echo "Firmware could not boot the attached Windows ISO; stopping instead of burning the full VM runtime." >&2
+                diagnostic_dump
+                exit 1
+              fi
               if (( elapsed >= 180 )) && grep -Eqi 'Language to install|Time and currency format|Keyboard or input method' "$OCR"; then
                 echo "Windows Setup is still waiting at the interactive language page; unattended answer file was not applied." >&2
                 diagnostic_dump
@@ -353,5 +358,6 @@ jobs:
             ${{ runner.temp }}/qemu-debug.log
             ${{ runner.temp }}/tiny10-guest-screen.ppm
             ${{ runner.temp }}/tiny10-guest-screen-ocr.txt
+            ${{ runner.temp }}/tiny10-boot-report.txt
           if-no-files-found: warn
           retention-days: 2
