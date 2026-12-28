@@ -1,4 +1,4 @@
-name: Tiny10 (Windows 10) + Photoshop CS6 VM
+name: Tiny10 Windows 10 VM
 on:
   workflow_dispatch:
     inputs:
@@ -44,31 +44,22 @@ jobs:
           docker info
           sudo docker build --pull -f Dockerfile.windows-qemu -t windows-qemu-runner:latest .
           docker run --rm windows-qemu-runner:latest --version
-      - name: Download Windows and prepare Photoshop media
+      - name: Download Windows installation media
         if: github.event_name == 'push' || inputs.mode == 'build'
         env:
           ISO_URL: https://github.com/L36D/Tiny10/releases/download/v1/Tiny10.iso
-          PHOTOSHOP_URL: ${{ secrets.PHOTOSHOP_ZIP_URL }}
-          PHOTOSHOP_AUTH: ${{ secrets.PHOTOSHOP_ZIP_AUTH }}
           EXPECTED_SHA256: ${{ inputs.windows_iso_sha256 }}
         run: |
           set -euo pipefail
           case "$ISO_URL" in https://*) ;; *) echo "Tiny10 ISO URL is invalid"; exit 1;; esac
-          case "$PHOTOSHOP_URL" in https://*) ;; *) echo "PHOTOSHOP_ZIP_URL is missing or not HTTPS"; exit 1;; esac
-          test -n "$PHOTOSHOP_AUTH" || { echo "PHOTOSHOP_ZIP_AUTH secret is missing"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
           curl --fail --location --retry 3 --retry-all-errors --output "$RUNNER_TEMP/tiny10.iso" "$ISO_URL"
           isoinfo -d -i "$RUNNER_TEMP/tiny10.iso" > "$RUNNER_TEMP/tiny10-iso-info.txt"
           grep -qi "CD-ROM" "$RUNNER_TEMP/tiny10-iso-info.txt"
           xorriso -indev "$RUNNER_TEMP/tiny10.iso" -report_el_torito plain 2>&1 | tee "$RUNNER_TEMP/tiny10-boot-report.txt"
           grep -Eqi "BIOS" "$RUNNER_TEMP/tiny10-boot-report.txt" || { echo "Tiny10 ISO has no UEFI El Torito boot entry; refusing to start an unbootable guest." >&2; exit 1; }
-          curl --fail --location --retry 3 --retry-all-errors --user "$PHOTOSHOP_AUTH" --output "$RUNNER_TEMP/photoshop-cs6-portable.zip" "$PHOTOSHOP_URL"
           if [[ -n "$EXPECTED_SHA256" ]]; then
             echo "$EXPECTED_SHA256  $RUNNER_TEMP/tiny10.iso" | sha256sum --check -
           fi
-          unzip -q "$RUNNER_TEMP/photoshop-cs6-portable.zip" -d "$RUNNER_TEMP/media/software/PhotoshopCS6Portable"
-          PHOTOSHOP_EXE="$RUNNER_TEMP/media/software/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe"
-          test -s "$PHOTOSHOP_EXE" || { echo "Expected Photoshop executable not found in supplied archive"; exit 1; }
           cat > "$RUNNER_TEMP/media/software/Install-Photoshop.ps1" <<'PS'
           $ErrorActionPreference = 'Stop'
           $media = Get-WmiObject Win32_LogicalDisk | Where-Object { $_.VolumeName -eq 'SOFTWARE' } | Select-Object -First 1
@@ -91,9 +82,7 @@ jobs:
           Start-Sleep -Seconds 45
           if (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_RUNNING' } else { Add-Content -Encoding ASCII 'C:\Photoshop-CS6-install-status.txt' 'PHOTOSHOP_PROCESS_NOT_RUNNING' }
           PS
-          genisoimage -quiet -J -joliet-long -R -o "$RUNNER_TEMP/software.iso" -V SOFTWARE "$RUNNER_TEMP/media/software"
           echo "WINDOWS_ISO_SHA256=$(sha256sum "$RUNNER_TEMP/tiny10.iso" | cut -d' ' -f1)" >> "$GITHUB_ENV"
-          echo "PHOTOSHOP_ZIP_SHA256=$(sha256sum "$RUNNER_TEMP/photoshop-cs6-portable.zip" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Create unattended Windows setup media
         if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
@@ -120,7 +109,6 @@ jobs:
                 <OOBE><HideEULAPage>true</HideEULAPage><NetworkLocation>Work</NetworkLocation><ProtectYourPC>1</ProtectYourPC></OOBE>
                 <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>runner</Name><Group>Administrators</Group><Password><Value>__WIN_PASS__</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
                 <AutoLogon><Username>runner</Username><Password><Value>__WIN_PASS__</Value><PlainText>true</PlainText></Password><Enabled>true</Enabled><LogonCount>2</LogonCount></AutoLogon>
-                <FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><Description>Install supplied Photoshop CS6 files</Description><CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d=Get-WmiObject Win32_LogicalDisk | Where-Object { $_.VolumeName -eq 'SOFTWARE' } | Select-Object -First 1; if($d){ &amp; ($d.DeviceID + '\Install-Photoshop.ps1') }"</CommandLine></SynchronousCommand></FirstLogonCommands>
               </component>
             </settings>
           </unattend>
@@ -199,10 +187,8 @@ jobs:
             -netdev user,id=n1 -device e1000,netdev=n1)
           if [[ "$VM_MODE" == "build" ]]; then
             echo "Windows ISO SHA-256: $WINDOWS_ISO_SHA256" >> "$GITHUB_STEP_SUMMARY"
-            echo "Photoshop archive SHA-256: $PHOTOSHOP_ZIP_SHA256" >> "$GITHUB_STEP_SUMMARY"
-            QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
-              -drive "file=$RUNNER_TEMP/software.iso,media=cdrom,readonly=on"
-            -usb
+              QEMU_ARGS+=(-drive "file=$RUNNER_TEMP/tiny10.iso,media=cdrom,readonly=on"
+              -usb
             -drive "if=none,id=answer,format=raw,file=$RUNNER_TEMP/autounattend.img"
             -device usb-storage,drive=answer,removable=on
             -boot once=d,order=c)
@@ -267,7 +253,7 @@ jobs:
           done
           [[ -n "${NOVNC_URL:-}" ]] || { cat "$RUNNER_TEMP/cloudflared.log"; echo "Cloudflare quick tunnel did not provide a URL"; exit 1; }
           {
-            echo "## Windows 10 + Photoshop remote desktop"
+            echo "## Windows 10 remote desktop"
             echo "- noVNC: $NOVNC_URL/vnc.html"
             echo "- Username: runner"
             echo "- Password: derived locally from the repository secret WINDOWS_VM_ENCRYPTION_KEY:"
@@ -302,7 +288,7 @@ jobs:
           trap - EXIT
           cleanup_vm
           qemu-img check "$RUNNER_TEMP/tiny10.qcow2"
-      - name: Verify Windows and Photoshop files inside VM
+      - name: Verify Windows installation inside VM
         if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
           set -euo pipefail
@@ -328,20 +314,18 @@ jobs:
               continue
             fi
             if test -s /mnt/win7/Windows/System32/winload.exe \
-              && test -s '/mnt/win7/PhotoshopCS6Portable/App/PhotoshopCS6_x64/Photoshop.exe' \
-              && grep -q 'PHOTOSHOP_CS6_FILES_INSTALLED' /mnt/win7/Photoshop-CS6-install-status.txt \
-              && grep -q 'PHOTOSHOP_PROCESS_RUNNING' /mnt/win7/Photoshop-CS6-install-status.txt; then
+              && test -s /mnt/win7/Windows/System32/ntoskrnl.exe; then
               verified=true
               break
             fi
             sudo umount /mnt/win7
           done
           if [[ "$verified" != true ]]; then
-            echo "No mounted partition contains both Windows boot files and Photoshop CS6 markers." >&2
+            echo "No mounted partition contains the expected Windows boot files." >&2
             sudo lsblk -f /dev/nbd0 >&2 || true
             exit 1
           fi
-          echo "Verified: Tiny10 (Windows 10) boot files and Photoshop CS6 executable are present in the VM disk." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified: Windows boot loader and kernel are present in the VM disk. Photoshop was not installed in this run." >> "$GITHUB_STEP_SUMMARY"
       - name: Keep VM image private
         if: github.event_name == 'push' || inputs.mode == 'build'
         run: |
